@@ -158,11 +158,31 @@ struct StudentQuestionHomeView: View {
       // The space there is, keyboard or not: Compose centres a view larger
       // than its slot rather than hanging it from the top. What sits lower
       // is placed by offset, and runs on under the keyboard.
+#if os(Android)
+      // Filled rather than sized: while the keyboard slides, SkipUI reports
+      // the safe area a frame behind the window insets, so a size computed
+      // from it is a frame too tall, and the centring above pushed the whole
+      // screen up with the keyboard and dropped it back once it settled.
+      // Filling the slot can never overflow it, so the top stays put.
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+#else
       .frame(width: available.width, height: available.height, alignment: .topLeading)
+#endif
       .environment(\.layoutDirection, .leftToRight)
       // Out over the unsafe edges.
       .ignoresSafeArea()
+#if !os(Android)
+      // On Android the keyboard's own slide moves the panel, frame by frame:
+      // the window insets SkipUI pads the screen by animate with it, so
+      // `keyboardTop` already changes on every frame. Easing it again there
+      // made the panel trail the keyboard and redrew the whole screen for
+      // every frame of every one of those animations.
       .animation(.easeOut(duration: 0.2), value: layout.keyboardTop)
+#else
+      // The algebra keys have no slide of their own: switching to them or
+      // back still eases the panel into place.
+      .animation(.easeOut(duration: 0.2), value: keyboardMode)
+#endif
       .onAppear {
         rememberRestingSize(height: available.height, safeAreaBottom: safeAreaBottom)
       }
