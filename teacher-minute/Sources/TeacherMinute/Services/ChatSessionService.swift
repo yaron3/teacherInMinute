@@ -1670,6 +1670,13 @@ extension ChatSessionViewModeling {
   var dismissLabel: String { LocalizationSupport.localized("Dismiss") }
   var boardHintText: String { LocalizationSupport.localized("Use your finger to write or sketch.") }
   var seeOtherSideLabel: String { LocalizationSupport.localized("See the other side") }
+  var boardZoomInLabel: String { LocalizationSupport.localized("Zoom in on the board") }
+  var boardZoomOutLabel: String { LocalizationSupport.localized("Zoom out of the board") }
+  /// The board's zoom as "100%", "71%", "50%", "25%": a number, so it reads
+  /// the same in every language and needs no translation.
+  func boardZoomText(for zoom: Double) -> String {
+    "\(Int((zoom * 100).rounded()))%"
+  }
 
   // MARK: Drawing permission
 

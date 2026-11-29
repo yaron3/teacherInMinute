@@ -15943,6 +15943,34 @@
       },
       "valueType": "STRING"
     },
+    "zoom_the_board": {
+      "defaultValue": {
+        "value": "Zoom in on the board"
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "הגדלת הלוח"
+        },
+        "HebrewApp": {
+          "value": "הגדלת הלוח"
+        }
+      },
+      "valueType": "STRING"
+    },
+    "zoom_out_the": {
+      "defaultValue": {
+        "value": "Zoom out of the board"
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "הקטנת הלוח"
+        },
+        "HebrewApp": {
+          "value": "הקטנת הלוח"
+        }
+      },
+      "valueType": "STRING"
+    },
     "see_the_other": {
       "defaultValue": {
         "value": "See the other side"
