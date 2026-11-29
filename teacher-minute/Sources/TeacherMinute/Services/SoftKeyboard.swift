@@ -56,6 +56,41 @@ enum SoftKeyboard {
 #endif
     }
 
+    /// Returns once the system keyboard has finished rising, or after
+    /// `timeout` if it never does (a hardware keyboard, a field that lost
+    /// focus). For views drawn under the keyboard that should go only once it
+    /// covers them.
+    @MainActor
+    static func waitUntilShown(timeout: TimeInterval = 1) async {
+#if os(Android)
+        let deadline = Date().addingTimeInterval(timeout)
+        if AndroidKeyboardBridge.canReportSoftKeyboardVisibility() {
+            while !Task.isCancelled, Date() < deadline,
+                  !AndroidKeyboardBridge.isSoftKeyboardVisible() {
+                try? await Task.sleep(nanoseconds: 40_000_000)
+            }
+            // Visible as soon as it starts to slide; let the slide finish.
+            try? await Task.sleep(nanoseconds: 320_000_000)
+        } else {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+        }
+#elseif canImport(UIKit)
+        let arrival = KeyboardArrival()
+        let observer = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardDidShowNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { arrival.hasArrived = true }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let deadline = Date().addingTimeInterval(timeout)
+        while !arrival.hasArrived, Date() < deadline, !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 30_000_000)
+        }
+#endif
+    }
+
     /// Asks for the keyboard for the field that already holds focus.
     ///
     /// Focus is what raises the keyboard normally, so this is only for the case
@@ -66,3 +101,11 @@ enum SoftKeyboard {
 #endif
     }
 }
+
+#if !os(Android) && canImport(UIKit)
+/// Set once the system keyboard reports it has finished rising.
+@MainActor
+private final class KeyboardArrival {
+    var hasArrived = false
+}
+#endif

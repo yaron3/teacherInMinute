@@ -30,6 +30,13 @@ struct MathEquationEditorView: View {
     /// which is what the ask-a-teacher sheet does so the formula field reads as
     /// the bottom of the question field rather than a second kind of input.
     var fieldCornerRadius: CGFloat? = nil
+    /// False when the caller draws the keys itself, apart from the field —
+    /// the lesson chat pins them to the bottom of the screen, where the system
+    /// keyboard sits, and keeps its formula field in the composer's place. It
+    /// applies the keys to `model` and bumps `externalTick` so the field
+    /// redraws.
+    var showsKeys: Bool = true
+    var externalTick: Int = 0
     var onDraftChange: (String) -> Void = { _ in }
     /// Called with the finished LaTeX. The editor clears itself first, so the
     /// handler is free to rebuild the view that owns it.
@@ -51,6 +58,7 @@ struct MathEquationEditorView: View {
         // recomposition — Skip's @Observable bridge on Android does not
         // recompose on class property mutations, so we drive it with an Int.
         _ = modelTick
+        _ = externalTick
         let latex = model.currentLatex
         let cursor = model.cursorIndex
         let preview = model.latexWithCursorMarker()
@@ -83,7 +91,9 @@ struct MathEquationEditorView: View {
                 .disabled(!canSend)
                 .accessibilityIdentifier("math_editor_send")
             }
-		  MathKeyboardView(onAction: handleKeyboardAction)
+            if showsKeys {
+                MathKeyboardView(onAction: handleKeyboardAction)
+            }
         }
         .padding(.top, 10)
         .environment(\.layoutDirection, .leftToRight)
@@ -118,20 +128,7 @@ struct MathEquationEditorView: View {
 
     func handleKeyboardAction(_ action: MathKeyboardAction) {
         logger.info("[MathEditor] handleKeyboardAction received action, before latex='\(model.currentLatex)' cursor=\(model.cursorIndex)")
-        switch action {
-        case .insert(let token):
-            model.insertToken(token)
-        case .delete:
-            model.deleteBackward()
-        case .clear:
-            model.clear()
-        case .moveLeft:
-            model.moveCursorLeft()
-        case .moveRight:
-            model.moveCursorRight()
-        case .fraction:
-            model.wrapPreviousAsNumerator()
-        }
+        model.apply(action)
         onDraftChange(model.exportLatex())
         modelTick &+= 1
         logger.info("[MathEditor] after action tick=\(modelTick) latex='\(model.currentLatex)' cursor=\(model.cursorIndex)")

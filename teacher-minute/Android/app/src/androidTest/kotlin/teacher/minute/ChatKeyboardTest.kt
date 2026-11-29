@@ -111,8 +111,8 @@ class ChatKeyboardTest : ProTeacherEmulatorTest() {
 
     /**
      * A message that arrives while the teacher is building a formula on the
-     * math pad leaves the formula alone: the pad is a row of the thread's lazy
-     * list, rebuilt by every message, and it used to lose what was typed.
+     * math pad leaves the formula alone: the pad was once a row of the
+     * thread's lazy list, rebuilt by every message, and it lost what was typed.
      */
     @Test
     fun aMessageArrivingKeepsTheFormulaBeingWritten() {

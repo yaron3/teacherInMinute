@@ -40,9 +40,22 @@ extension ChatSessionView {
         VStack(spacing: 0) {
           content()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+#if os(Android)
+          // Kept built while the math keys stand in its place, only folded
+          // away: rebuilt each time it came back, the bar was drawn empty for
+          // about 200 ms before its contents (laid out in a GeometryReader,
+          // a pass later) arrived. Folded by a `maxHeight` cap, which applies
+          // in the same pass — SkipUI eases `frame(height:)`, `offset` and
+          // `opacity` through an animatable a recomposition late. The clip
+          // keeps the folded bar from taking taps meant for the keys.
+          sessionBottomBar
+            .frame(maxHeight: showsBottomBar ? nil : 0, alignment: .top)
+            .clipped()
+#else
           if showsBottomBar {
             sessionBottomBar
           }
+#endif
         }
       }
     }

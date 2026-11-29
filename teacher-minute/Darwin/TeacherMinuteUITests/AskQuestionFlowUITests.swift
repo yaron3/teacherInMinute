@@ -307,8 +307,12 @@ final class AskQuestionFlowUITests: XCTestCase {
             tapWhenHittable(regular, "the regular keyboard switch"),
             "the regular keyboard switch never became tappable"
         )
-        XCTAssertFalse(
-            element(anyOf: ["Clear"], in: app.buttons)?.exists ?? false,
+        // The pad stays under the system keyboard until that has risen over
+        // it (a second at most without one), so it is waited out, not
+        // checked at once.
+        let clear = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Clear")).firstMatch
+        XCTAssertTrue(
+            waitForDisappearance(clear, timeout: 5),
             "the algebra pad is still on screen after switching back"
         )
         // The question is deliberately left unsent.

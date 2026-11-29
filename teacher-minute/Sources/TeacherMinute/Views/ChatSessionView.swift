@@ -32,7 +32,6 @@ enum EndSessionPrompt {
 struct ChatSessionView: View {
   private static let chatInitialScrollID = "chatInitialScroll"
   private static let chatBottomScrollID = "chatBottomScroll"
-  private static let chatComposerScrollID = "chatComposerScroll"
   
   enum TAB_TYPE: String {
 	case CHAT
@@ -49,6 +48,36 @@ struct ChatSessionView: View {
   /// position, so every message that arrived rebuilt the editor and wiped a
   /// half-written formula with its own state.
   @State var mathDraft = MathEquationViewModel()
+  /// Redraws the formula field after a key on the pinned math keys changed
+  /// `mathDraft`; Skip's @Observable bridge doesn't on Android.
+  @State var mathDraftTick = 0
+  /// The math keys stay drawn under the system keyboard while it rises in
+  /// their place, so it slides up over them instead of over the bare panel.
+  @State var mathKeysLinger = false
+  @State var mathKeysHandoff = 0
+  @State var mathKeysHeight: CGFloat = 0
+  /// Where the chat ends on screen now, and with no system keyboard up (the
+  /// lowest it has reached at this width), and how far up into it the
+  /// system keyboard last reached. With the top of the chat's content area,
+  /// these place the math keys; see `mathKeysRegion`.
+  @State var chatBottom: CGFloat = 0
+  @State var restingChatBottom: CGFloat = 0
+  @State var chatWidth: CGFloat = 0
+  @State var systemKeyboardCover: CGFloat = 0
+  @State var chatContentTop: CGFloat = 0
+  @State var chatContentTopNow: CGFloat = 0
+  @State var chatMeasureCount = 0
+  @State var chatContentTopMeasureCount = 0
+  /// Set for a moment while one keyboard hands over to the other; see
+  /// `markKeyboardSwap`.
+  @State var isSwappingKeyboards = false
+  @State var keyboardSwapCount = 0
+#if os(Android)
+  /// Android takes its keyboard away the moment it is asked, and draws the
+  /// math keys only a recomposition later, so the keyboard waits for the
+  /// keys to be there; see `dismissKeyboardOnceMathKeysAreDrawn`.
+  @State var keyboardWaitsForMathKeys = false
+#endif
 #if os(Android)
   /// Whether the system keyboard is on screen; see `followAndroidKeyboard`.
   @State var isAndroidKeyboardShown = false
@@ -1105,92 +1134,131 @@ struct ChatSessionView: View {
   /// people, session time) sits right under the composer, keyboard or not:
   /// with the system keyboard up it rides above it, so the lesson's controls
   /// stay in reach from the moment the lesson opens with the field focused.
-  /// Only the math pad, which is drawn under the composer itself, sends the
-  /// bar away (IT-22).
+  /// Only the math keys, which take the system keyboard's place under the
+  /// composer, send the bar away (IT-22).
+  ///
+  /// The keys are pinned where the system keyboard sits, and drawn under it:
+  /// switching to them only takes the system keyboard away, and switching
+  /// back slides it up over them, so the panel never shows in between.
+  ///
+  /// While the math keys are up, the composer and the keys are placed from
+  /// the top of the chat, by heights taken with no keyboard up, rather than
+  /// from its bottom. The bottom moves whenever the system keyboard comes or
+  /// goes — on Android a recomposition after the keyboard itself, long enough
+  /// on a slow phone to show the keys above the keyboard or the panel where
+  /// they should be — and nothing placed from the top has to follow it: the
+  /// keyboard simply covers the keys, or uncovers them.
   var scrollingChatLayout: some View {
-    sessionFrame(showsBottomBar: composerMode != .algebra) {
-      VStack(spacing: 0) {
-        ScrollViewReader { proxy in
-          ScrollView(.vertical, showsIndicators: false) {
-            // One lazy stack for the whole tab, messages included. It has to be
-            // the scroll view's direct content and the bubbles have to be its
-            // direct items: on Android the lazy stack is the scrolling
-            // LazyColumn, and only it registers the ids that `scrollTo` resolves
-            // against — inside a plain stack the scroll-to-newest call is a
-            // silent no-op, which is why chat did not follow new messages there.
-            LazyVStack(spacing: 0) {
-              Color.clear
-                .frame(height: 0)
-                .id(Self.chatInitialScrollID)
+    let keysRegion = mathKeysRegion
+    return sessionFrame(showsBottomBar: !areMathKeysUp && !barGivesWayToKeyboard) {
+      ZStack(alignment: .topLeading) {
+        VStack(spacing: 0) {
+          ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+              // One lazy stack for the whole tab, messages included. It has to be
+              // the scroll view's direct content and the bubbles have to be its
+              // direct items: on Android the lazy stack is the scrolling
+              // LazyColumn, and only it registers the ids that `scrollTo` resolves
+              // against — inside a plain stack the scroll-to-newest call is a
+              // silent no-op, which is why chat did not follow new messages there.
+              LazyVStack(spacing: 0) {
+                Color.clear
+                  .frame(height: 0)
+                  .id(Self.chatInitialScrollID)
 
-              originalQuestionCard
+                originalQuestionCard
 
-              if viewModel.messages.count == 0 {
-                sessionNotice
+                if viewModel.messages.count == 0 {
+                  sessionNotice
 
-                ChatThreadEmptyNotice(viewModel: viewModel)
+                  ChatThreadEmptyNotice(viewModel: viewModel)
+                }
+
+                ForEach(viewModel.messages) { message in
+                  ChatThreadRow(message: message, now: displayDate, viewModel: viewModel)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    .id(message.id)
+                }
+
+                // The composer is pinned below the list, never a row of it: on
+                // Android an unkeyed row of the lazy stack is keyed by its
+                // position, so with the field in here every message that arrived
+                // rebuilt it, took its focus and closed the keyboard under the
+                // user.
+
+                Color.clear
+                  .frame(height: 0)
+                  .id(Self.chatBottomScrollID)
               }
-
-              ForEach(viewModel.messages) { message in
-                ChatThreadRow(message: message, now: displayDate, viewModel: viewModel)
-                  .padding(.horizontal, 12)
-                  .padding(.top, 8)
-                  .id(message.id)
+              .padding(.bottom, 10)
+            }
+            // Claims the space the composer does not take, so the composer is
+            // never the thing that overflows.
+            .frame(maxHeight: .infinity)
+  #if !os(Android)
+            // The thread takes its new height at once while one keyboard hands
+            // over to the other. Eased along with the keyboard's slide, the
+            // lazy stack drew nothing for the first frames and the thread
+            // flashed empty.
+            .transaction { transaction in
+              if isSwappingKeyboards, !transaction.isThreadScroll {
+                transaction.animation = nil
               }
-
-              // Only the math pad scrolls with the thread. The message field is
-              // pinned below it: on Android an unkeyed row of the lazy stack
-              // is keyed by its position, so with the field in here every
-              // message that arrived rebuilt it, took its focus and closed the
-              // keyboard under the user.
-              if composerMode == .algebra {
-                inputBar(scrollProxy: proxy)
-                  .padding(.top, 8)
-                  .id(Self.chatComposerScrollID)
+            }
+  #endif
+            .onChange(of: viewModel.messages.count) { _, _ in
+              scrollToNewestMessage(proxy: proxy)
+            }
+            .onChange(of: composerMode) { _, mode in
+              scrollChatForKeyboardMode(mode, proxy: proxy)
+            }
+            .onChange(of: mathKeysLinger) { _, lingers in
+              // The bar is back under the composer and the thread is shorter
+              // for it, so the end of the thread is followed again.
+              if !lingers {
+                scrollChatForKeyboardMode(composerMode, proxy: proxy)
               }
+            }
+            .onChange(of: isMessageFieldFocused) { _, focused in
+  #if os(Android)
+              // Where the keyboard can be seen, its arrival (isChatKeyboardUp,
+              // below) moves the thread once it is really there. Scrolling on
+              // focus too ran a second pair of animated scrolls against a
+              // viewport the keyboard had not yet shrunk.
+              if focused && !SoftKeyboard.isVisibilityObservable {
+                scrollChatForKeyboardMode(.regular, proxy: proxy)
+              }
+  #else
+              if focused {
+                scrollChatForKeyboardMode(.regular, proxy: proxy)
+              }
+  #endif
+            }
+  #if os(Android)
+            // When the keyboard or the math pad comes or goes the viewport
+            // changes height, so follow the end of the thread.
+            .onChange(of: isChatKeyboardUp) { _, _ in
+              scrollChatForKeyboardMode(composerMode, proxy: proxy)
+            }
+  #endif
+          }
 
-              Color.clear
-                .frame(height: 0)
-                .id(Self.chatBottomScrollID)
-            }
-            .padding(.bottom, 10)
-          }
-          // Claims the space the composer does not take, so the composer is
-          // never the thing that overflows.
-          .frame(maxHeight: .infinity)
-          .onChange(of: viewModel.messages.count) { _, _ in
-            scrollToNewestMessage(proxy: proxy)
-          }
-          .onChange(of: composerMode) { _, mode in
-            scrollChatForKeyboardMode(mode, proxy: proxy)
-          }
-          .onChange(of: isMessageFieldFocused) { _, focused in
-#if os(Android)
-            // Where the keyboard can be seen, its arrival (isChatKeyboardUp,
-            // below) moves the thread once it is really there. Scrolling on
-            // focus too ran a second pair of animated scrolls against a
-            // viewport the keyboard had not yet shrunk.
-            if focused && !SoftKeyboard.isVisibilityObservable {
-              scrollChatForKeyboardMode(.regular, proxy: proxy)
-            }
-#else
-            if focused {
-              scrollChatForKeyboardMode(.regular, proxy: proxy)
-            }
-#endif
-          }
-#if os(Android)
-          // When the keyboard or the math pad comes or goes the viewport
-          // changes height, so follow the end of the thread.
-          .onChange(of: isChatKeyboardUp) { _, _ in
-            scrollChatForKeyboardMode(composerMode, proxy: proxy)
-          }
-#endif
-        }
-
-        if composerMode == .regular {
           inputBar()
         }
+        // With the keys up, the thread and the composer end where the keys
+        // begin. A cap rather than a height, so that it can never overflow:
+        // Compose would centre an overflowing frame and shift the whole chat.
+        .frame(maxHeight: areMathKeysUp ? keysRegion?.top ?? .infinity : .infinity)
+
+        pinnedMathKeys(in: keysRegion)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      .background(alignment: .bottom) {
+        mathKeysMeasure
+      }
+      .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minY }) { top in
+        measureChatContentTop(top)
       }
       .overlay(alignment: .bottomTrailing) {
         // Your own camera, while the chat is open in a video lesson.
@@ -1200,12 +1268,274 @@ struct ChatSessionView: View {
         }
       }
     }
+    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
+      measureChat(frame)
+    }
 #if os(Android)
     .task(id: isMessageFieldFocused) {
       await followAndroidKeyboard()
     }
 #endif
   }
+
+  /// The math keys, or the system keyboard still rising over them.
+  var areMathKeysUp: Bool {
+    composerMode == .algebra || mathKeysLinger
+  }
+
+  /// Where the math keys go, from the top of the chat's content area, and
+  /// how tall their place is: the bottom of the content area at rest, less
+  /// the taller of the keys and the system keyboard, so that the keyboard,
+  /// when it is up, covers exactly the keys' place and nothing above it.
+  ///
+  /// Until the sizes have held long enough to be learned, the latest ones
+  /// stand in. On a screen too short for all of the keys under the composer
+  /// (a phone on its side) the place is kept smaller and the keys scroll in
+  /// it; see `pinnedMathKeys`.
+  var mathKeysRegion: (top: CGFloat, height: CGFloat)? {
+    let top = chatContentTop > 0 ? chatContentTop : chatContentTopNow
+    let bottom = restingChatBottom > 0 ? restingChatBottom : chatBottom
+    guard top > 0, bottom > top else { return nil }
+    let contentHeight = bottom - top
+    let height = max(
+      min(max(mathKeysHeight, systemKeyboardCover), contentHeight - Self.chatKeptAboveMathKeys),
+      // However short the chat, some of the keys.
+      min(Self.leastMathKeysHeight, contentHeight)
+    )
+    guard height > 0 else { return nil }
+    return (contentHeight - height, height)
+  }
+
+  /// Room for the composer and a strip of the thread, kept above the keys.
+  static let chatKeptAboveMathKeys: CGFloat = 160
+  static let leastMathKeysHeight: CGFloat = 60
+
+  /// On Android, learns from a size only once it has held for a moment:
+  /// while its keyboard comes and goes it passes through sizes that are
+  /// briefly wrong — a moment into a close it reports the chat ending lower
+  /// than it does at rest — and the lowest bottom is the one kept. The very
+  /// first size is taken at once: the chat is laid out before the keyboard
+  /// its field asks for arrives, sooner than a size could hold. iOS reports
+  /// no such sizes, and every one is taken as it comes.
+  func measureChat(_ frame: CGRect) {
+    chatBottom = frame.maxY
+#if os(Android)
+    if restingChatBottom == 0 {
+      learnChatFrame(frame)
+    }
+    chatMeasureCount &+= 1
+    let count = chatMeasureCount
+    Task { @MainActor in
+      try? await Task.sleep(nanoseconds: 400_000_000)
+      guard count == chatMeasureCount else { return }
+      learnChatFrame(frame)
+    }
+#else
+    learnChatFrame(frame)
+#endif
+  }
+
+  func learnChatFrame(_ frame: CGRect) {
+    if abs(frame.width - chatWidth) > 1 {
+      // Turned: the chat ends somewhere else at rest now.
+      chatWidth = frame.width
+      restingChatBottom = 0
+      systemKeyboardCover = 0
+    }
+    restingChatBottom = max(restingChatBottom, frame.maxY)
+    // Only a keyboard takes this much of the chat away.
+    let cover = restingChatBottom - frame.maxY
+    if cover > 80 {
+      systemKeyboardCover = cover
+    }
+  }
+
+  /// Taken like the chat's bottom: on Android once it has held.
+  func measureChatContentTop(_ top: CGFloat) {
+    chatContentTopNow = top
+#if os(Android)
+    if chatContentTop == 0 {
+      chatContentTop = top
+    }
+    chatContentTopMeasureCount &+= 1
+    let count = chatContentTopMeasureCount
+    Task { @MainActor in
+      try? await Task.sleep(nanoseconds: 400_000_000)
+      guard count == chatContentTopMeasureCount else { return }
+      chatContentTop = top
+    }
+#else
+    chatContentTop = top
+#endif
+  }
+
+  /// Whether the chat has made room for the system keyboard yet.
+  var isSystemKeyboardCoveringChat: Bool {
+    restingChatBottom - chatBottom > 80
+  }
+
+  /// The math keys in their place at the bottom of the chat at rest, where
+  /// the system keyboard covers them when it is up.
+  @ViewBuilder
+  func pinnedMathKeys(in region: (top: CGFloat, height: CGFloat)?) -> some View {
+    if areMathKeysUp, let region {
+      fittedMathKeys(in: region)
+      .offset(y: region.top)
+      // Only drawn, under the keyboard, while it rises over them.
+      .allowsHitTesting(composerMode == .algebra)
+      // In and out with no fade: a fade is the panel showing through.
+      .transition(.identity)
+#if os(Android)
+      // Built here, not kept built and folded away between uses: kept, they
+      // were drawn later than this, after the keyboard had already gone, and
+      // the panel showed black in between.
+      .onAppear {
+        releaseKeyboardForMathKeys()
+      }
+#endif
+    }
+  }
+
+  /// The math keys sized to their place: scrolling in it when it is shorter
+  /// than they are, otherwise stretched to fill it.
+  @ViewBuilder
+  func fittedMathKeys(in region: (top: CGFloat, height: CGFloat)) -> some View {
+    if region.height < mathKeysHeight {
+      ScrollView(.vertical) {
+        mathKeys()
+      }
+      .frame(height: region.height)
+    } else {
+      mathKeys(minHeight: region.height)
+    }
+  }
+
+  /// Sends the system keyboard away for the math keys. On Android, only once
+  /// the keys are drawn: asked at once, the keyboard was gone a few frames
+  /// before them and the panel showed in between.
+  func dismissKeyboardForMathKeys(keysAlreadyDrawn: Bool) {
+#if os(Android)
+    if keysAlreadyDrawn {
+      SoftKeyboard.dismiss()
+      return
+    }
+    keyboardWaitsForMathKeys = true
+    Task { @MainActor in
+      // Should the keys not appear, the keyboard goes anyway.
+      try? await Task.sleep(nanoseconds: 400_000_000)
+      releaseKeyboardForMathKeys()
+    }
+#else
+    SoftKeyboard.dismiss()
+#endif
+  }
+
+#if os(Android)
+  func releaseKeyboardForMathKeys() {
+    guard keyboardWaitsForMathKeys else { return }
+    keyboardWaitsForMathKeys = false
+    guard composerMode == .algebra else { return }
+    SoftKeyboard.dismiss()
+  }
+#endif
+
+  /// Marks a hand-over between the system keyboard and the math keys, for
+  /// as long as the system keyboard takes to slide.
+  func markKeyboardSwap() {
+    isSwappingKeyboards = true
+    keyboardSwapCount &+= 1
+    let swap = keyboardSwapCount
+    Task { @MainActor in
+      try? await Task.sleep(nanoseconds: 700_000_000)
+      guard swap == keyboardSwapCount else { return }
+      isSwappingKeyboards = false
+    }
+  }
+
+  /// `minHeight` stretches the keys' card to fill their place when the
+  /// system keyboard is taller than they are.
+  func mathKeys(isInteractive: Bool = true, minHeight: CGFloat = 0) -> some View {
+    MathKeyboardView(
+      onAction: { action in
+        mathDraft.apply(action)
+        mathDraftTick &+= 1
+      },
+      isInteractive: isInteractive,
+      minHeight: max(0, minHeight - Self.mathKeysBottomPadding)
+    )
+    .environment(\.layoutDirection, .leftToRight)
+    .padding(.horizontal, 12)
+    .padding(.bottom, Self.mathKeysBottomPadding)
+  }
+
+  static let mathKeysBottomPadding: CGFloat = 10
+
+  /// An unseen copy of the math keys, there from the start so their height is
+  /// known before they are first shown: the keys' place is then right in the
+  /// very layout that brings them up.
+  var mathKeysMeasure: some View {
+    // Lies under the composer: nothing in it may take a tap.
+    mathKeys(isInteractive: false)
+      .opacity(0)
+      .accessibilityHidden(true)
+      .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+        mathKeysHeight = height
+      }
+  }
+
+  /// Hands the keyboard back to the system one, keeping the math keys drawn
+  /// under it until it has finished rising over them.
+  func holdMathKeysUntilKeyboardIsUp() {
+    guard composerMode == .algebra else { return }
+    mathKeysLinger = true
+    composerMode = .regular
+    mathKeysHandoff &+= 1
+    let handoff = mathKeysHandoff
+    Task { @MainActor in
+      await SoftKeyboard.waitUntilShown()
+#if os(Android)
+      // Android reports the keyboard shown well before it draws it; the keys
+      // stay until the chat has made room for it.
+      let deadline = Date().addingTimeInterval(1)
+      while Date() < deadline, !isSystemKeyboardCoveringChat, !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: 50_000_000)
+      }
+#endif
+      // Back to the math keys meanwhile, or handed off again since.
+      guard handoff == mathKeysHandoff, composerMode == .regular else { return }
+#if os(Android)
+      // At once: Android fades the bar in, and the composer, already up, left
+      // the panel showing where the bar was still coming.
+      mathKeysLinger = false
+#else
+      // The bar comes back under the composer: eased, rather than pushing the
+      // composer up in one jump.
+      withAnimation(.easeOut(duration: 0.2)) {
+        mathKeysLinger = false
+      }
+#endif
+    }
+  }
+
+  /// Whether the bottom bar steps aside while the system keyboard is up,
+  /// because the screen is too short for the bar and the message field both
+  /// above it (a phone on its side): kept, the bar pushed the field off the
+  /// screen. Judged from where the chat's frame ends above the keyboard and
+  /// where its content begins under the toggle, neither of which the bar's
+  /// own coming and going moves.
+  var barGivesWayToKeyboard: Bool {
+#if os(Android)
+    guard isChatKeyboardUp, composerMode == .regular,
+          chatContentTopNow > 0, chatBottom > chatContentTopNow else { return false }
+    return chatBottom - chatContentTopNow < Self.roomForBarWhileTyping
+#else
+    // Not checked on iOS yet.
+    return false
+#endif
+  }
+
+  /// The bar (72pt), the message field and a strip of the thread.
+  static let roomForBarWhileTyping: CGFloat = 200
 
   /// Whether a keyboard is up over the chat: the math pad, or the system
   /// keyboard while the message field has focus. On Android the end of the
@@ -1396,7 +1726,11 @@ struct ChatSessionView: View {
           .padding(.horizontal, 16)
           .padding(.top, 8)
 
-        MathEquationEditorView(model: mathDraft) { latex in
+        MathEquationEditorView(
+          model: mathDraft,
+          showsKeys: false,
+          externalTick: mathDraftTick
+        ) { latex in
           sendFormula(latex)
         }
         .environment(\.layoutDirection, .leftToRight)
@@ -1408,13 +1742,16 @@ struct ChatSessionView: View {
           isFocused: $isMessageFieldFocused,
           onSend: { text in sendComposed(text) },
           onMath: {
+            markKeyboardSwap()
+            let keysAlreadyDrawn = areMathKeysUp
+            mathKeysLinger = false
             composerMode = .algebra
             // The math keys are the keyboard in this mode. Dropping the focus
             // state is not enough to send the system one away on Android —
             // SkipUI's `.focused(_:)` only ever requests focus — so the pad
             // would sit on top of a keyboard that never left.
             isMessageFieldFocused = false
-            SoftKeyboard.dismiss()
+            dismissKeyboardForMathKeys(keysAlreadyDrawn: keysAlreadyDrawn)
             if let scrollProxy {
               scrollChatForKeyboardMode(.algebra, proxy: scrollProxy)
             }
@@ -1422,14 +1759,15 @@ struct ChatSessionView: View {
         )
       }
     }
-    .padding(.bottom, composerMode == .algebra ? 10 : 0)
+    .padding(.bottom, composerMode == .algebra ? 8 : 0)
   }
 
   func composerModeToggle(scrollProxy: ScrollViewProxy? = nil) -> some View {
     HStack(spacing: 6) {
       composerModePill(title: viewModel.regularModeLabel, isSelected: composerMode == .regular) {
         trackTap("chat_keyboard_regular")
-        composerMode = .regular
+        markKeyboardSwap()
+        holdMathKeysUntilKeyboardIsUp()
         isMessageFieldFocused = true
         if let scrollProxy {
           scrollChatForKeyboardMode(.regular, proxy: scrollProxy)
@@ -1437,13 +1775,16 @@ struct ChatSessionView: View {
       }
       composerModePill(title: viewModel.algebraModeLabel, isSelected: composerMode == .algebra) {
         trackTap("chat_keyboard_algebra")
+        markKeyboardSwap()
+        let keysAlreadyDrawn = areMathKeysUp
+        mathKeysLinger = false
         composerMode = .algebra
         // The math keys are the keyboard in this mode. Dropping the focus state
         // is not enough to send the system one away on Android — SkipUI's
         // `.focused(_:)` only ever requests focus — so the pad would sit on top
         // of a keyboard that never left. Same fix as the ask-a-teacher sheet.
         isMessageFieldFocused = false
-        SoftKeyboard.dismiss()
+        dismissKeyboardForMathKeys(keysAlreadyDrawn: keysAlreadyDrawn)
         if let scrollProxy {
           scrollChatForKeyboardMode(.algebra, proxy: scrollProxy)
         }
@@ -1472,35 +1813,32 @@ struct ChatSessionView: View {
   /// On Android the end of the thread is the target: a lazy list only lands
   /// a bottom anchor reliably as a scroll to its last row, clamped.
   func scrollToNewestMessage(proxy: ScrollViewProxy) {
-    guard let last = viewModel.messages.last else { return }
 #if os(Android)
-    if composerMode == .regular {
-      withAnimation(.easeOut(duration: 0.2)) {
-        proxy.scrollTo(Self.chatBottomScrollID, anchor: .top)
-      }
-      return
-    }
-#endif
+    guard !viewModel.messages.isEmpty else { return }
     withAnimation(.easeOut(duration: 0.2)) {
+      proxy.scrollTo(Self.chatBottomScrollID, anchor: .top)
+    }
+#else
+    guard let last = viewModel.messages.last else { return }
+    withThreadScrollAnimation(.easeOut(duration: 0.2)) {
       proxy.scrollTo(last.id, anchor: .bottom)
     }
+#endif
   }
 
   func scrollChatForKeyboardMode(_ mode: ChatComposerMode, proxy: ScrollViewProxy) {
 #if os(Android)
-    // With the system keyboard the end of the thread is the target: the
-    // composer is the list's last item there, and a scroll to the end marker
-    // is clamped so the composer sits right above the keyboard (IT-22).
-    let target = mode == .algebra
-      ? (viewModel.messages.last?.id ?? Self.chatInitialScrollID)
-      : Self.chatBottomScrollID
+    // The end of the thread is the target: a scroll to the end marker is
+    // clamped, so the last message sits right above the composer (IT-22).
+    // The math keys sit in the keyboard's place, so they ask the same.
+    let target = Self.chatBottomScrollID
     let anchor: UnitPoint = .top
     // Once now, and again after the keyboard has finished sliding in and the
     // bottom bar has stepped aside: the first scroll lands against the taller
     // viewport and leaves the composer half under the keyboard.
     let delays: [UInt64] = [80_000_000, 450_000_000]
 #else
-    let target = mode == .algebra ? Self.chatComposerScrollID : Self.chatBottomScrollID
+    let target = Self.chatBottomScrollID
     let anchor: UnitPoint = .bottom
     let delays: [UInt64] = [80_000_000]
 #endif
@@ -1509,11 +1847,25 @@ struct ChatSessionView: View {
       for delay in delays {
         try? await Task.sleep(nanoseconds: delay - waited)
         waited = delay
-        withAnimation(.easeInOut(duration: 0.25)) {
+        withThreadScrollAnimation(.easeInOut(duration: 0.25)) {
           proxy.scrollTo(target, anchor: anchor)
         }
       }
     }
+  }
+
+  /// Animates a scroll of the thread. On iOS it is marked as one, so it keeps
+  /// its animation while the thread's resizing is held still during a
+  /// keyboard hand-over — jumped instead, a scroll to the end lands short,
+  /// before the lazy stack has measured the rows it brings in.
+  func withThreadScrollAnimation(_ animation: Animation, _ body: () -> Void) {
+#if os(Android)
+    withAnimation(animation, body)
+#else
+    var transaction = Transaction(animation: animation)
+    transaction.isThreadScroll = true
+    withTransaction(transaction, body)
+#endif
   }
 
   func sendComposed(_ text: String) {
@@ -1831,6 +2183,7 @@ struct ChatSessionView: View {
   func dismissChatInput() {
     isMessageFieldFocused = false
     composerMode = .regular
+    mathKeysLinger = false
     // Was iOS-only, which left the keyboard up on Android whenever the session
     // wanted the composer out of the way.
     SoftKeyboard.dismiss()
@@ -1918,5 +2271,19 @@ private enum AndroidBoardImageBridge {
       title: "Student",
       onClose: {}
     )
+}
+#endif
+
+#if !os(Android)
+private struct ThreadScrollTransactionKey: TransactionKey {
+  static let defaultValue = false
+}
+
+extension Transaction {
+  /// Whether this transaction scrolls the lesson's chat thread.
+  var isThreadScroll: Bool {
+    get { self[ThreadScrollTransactionKey.self] }
+    set { self[ThreadScrollTransactionKey.self] = newValue }
+  }
 }
 #endif
