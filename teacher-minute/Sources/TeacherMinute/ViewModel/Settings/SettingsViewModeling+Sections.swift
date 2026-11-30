@@ -9,7 +9,15 @@ import SwiftUI
 
 extension SettingsViewModeling {
 
+    /// The app's name and version, marked "staging" on a build that talks to
+    /// the staging project, so a tester can tell the two installs apart.
     var appVersion: String {
+        let text = appVersionWithoutProject
+        // An internal marker, like the build number beside it: not translated.
+        return FirebaseProject.isStaging ? "\(text) staging" : text
+    }
+
+    private var appVersionWithoutProject: String {
         let appName = AuthRole.appRole.appName
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String

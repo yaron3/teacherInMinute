@@ -43,6 +43,9 @@ struct AppDialogAction {
     /// An image from the module's asset catalog drawn before the title, such
     /// as an app's icon on Share's choices.
     let icon: String?
+    /// Names the button for UI tests when a dialog has more than one action of
+    /// a kind, which would otherwise share `dialog_confirm_button`.
+    let identifier: String?
     let handler: () -> Void
     /// Where the action was declared (`ProfileView.swift:212`), which names
     /// its taps in Analytics without depending on the language of `title`.
@@ -52,6 +55,7 @@ struct AppDialogAction {
         _ title: String,
         kind: Kind = .primary,
         icon: String? = nil,
+        identifier: String? = nil,
         handler: @escaping () -> Void = {},
         file: String = #fileID,
         line: Int = #line
@@ -59,6 +63,7 @@ struct AppDialogAction {
         self.title = title
         self.kind = kind
         self.icon = icon
+        self.identifier = identifier
         self.handler = handler
         let fileName = file.split(separator: "/").last.map(String.init) ?? file
         self.source = "\(fileName):\(line)"
@@ -152,7 +157,9 @@ struct AppDialogView: View {
         // a confirmation reuses the wording of the row that opened it, which
         // leaves a UI test two identical "Log Out" buttons to choose between.
         // The identifier says which one belongs to the dialog.
-        .accessibilityIdentifier(action.kind == .cancel ? "dialog_cancel_button" : "dialog_confirm_button")
+        .accessibilityIdentifier(
+            action.identifier ?? (action.kind == .cancel ? "dialog_cancel_button" : "dialog_confirm_button")
+        )
     }
 
     /// The title, after the action's icon when it has one.

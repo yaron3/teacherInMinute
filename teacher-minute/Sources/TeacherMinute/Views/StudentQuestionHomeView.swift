@@ -52,6 +52,17 @@ struct StudentQuestionHomeView: View {
   /// reports the full window with the navigation bar still inset below it.
   @State var keyboardSettlesAt = Date.distantPast
   @State var algebraKeyboardHeight: CGFloat = 0
+  /// The algebra keys stay drawn, under the system keyboard, while it rises
+  /// in their place, so it slides up over them instead of over the bare
+  /// background. See `holdAlgebraPadUntilKeyboardIsUp`.
+  @State var algebraPadLingers = false
+  @State var algebraPadHandoff = 0
+#if os(Android)
+  /// Android takes its keyboard away the moment it is asked, and draws the
+  /// algebra keys only a recomposition later, so the keyboard waits for the
+  /// keys to be there; see `dismissKeyboardOncePadIsDrawn`.
+  @State var keyboardWaitsForPad = false
+#endif
   /// The bell's inbox: sign-up and the welcome rewards leave their news there
   /// (IT-51), as they do on the teacher dashboard.
   @State var showsMessages = false
@@ -96,9 +107,10 @@ struct StudentQuestionHomeView: View {
     }
     .onChange(of: isQuestionFocused) { _, focused in
       keyboardSettlesAt = Date().addingTimeInterval(1)
-      // The system keyboard is the keyboard now; the algebra keys step aside.
-      if focused {
-        keyboardMode = .regular
+      // The system keyboard is the keyboard now; the algebra keys step aside
+      // once it has covered them.
+      if focused, keyboardMode == .algebra {
+        holdAlgebraPadUntilKeyboardIsUp()
       }
     }
     .onChange(of: viewModel.isInLiveSession) { _, isInSession in
@@ -158,11 +170,31 @@ struct StudentQuestionHomeView: View {
       // The space there is, keyboard or not: Compose centres a view larger
       // than its slot rather than hanging it from the top. What sits lower
       // is placed by offset, and runs on under the keyboard.
+#if os(Android)
+      // Filled rather than sized: while the keyboard slides, SkipUI reports
+      // the safe area a frame behind the window insets, so a size computed
+      // from it is a frame too tall, and the centring above pushed the whole
+      // screen up with the keyboard and dropped it back once it settled.
+      // Filling the slot can never overflow it, so the top stays put.
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+#else
       .frame(width: available.width, height: available.height, alignment: .topLeading)
+#endif
       .environment(\.layoutDirection, .leftToRight)
       // Out over the unsafe edges.
       .ignoresSafeArea()
+#if !os(Android)
+      // On Android the keyboard's own slide moves the panel, frame by frame:
+      // the window insets SkipUI pads the screen by animate with it, so
+      // `keyboardTop` already changes on every frame. Easing it again there
+      // made the panel trail the keyboard and redrew the whole screen for
+      // every frame of every one of those animations.
       .animation(.easeOut(duration: 0.2), value: layout.keyboardTop)
+#else
+      // The algebra keys have no slide of their own: switching to them or
+      // back still eases the panel into place.
+      .animation(.easeOut(duration: 0.2), value: keyboardMode)
+#endif
       .onAppear {
         rememberRestingSize(height: available.height, safeAreaBottom: safeAreaBottom)
       }
@@ -187,7 +219,7 @@ struct StudentQuestionHomeView: View {
   func keyboardTop(safeAreaBottom: CGFloat, screenHeight: CGFloat) -> CGFloat? {
     guard mode == .text else { return nil }
     var top: CGFloat?
-    if keyboardMode == .algebra, algebraKeyboardHeight > 0 {
+    if isAlgebraPadUp, algebraKeyboardHeight > 0 {
       top = screenHeight - algebraKeyboardHeight
     }
     if restingSafeAreaBottom > 0, safeAreaBottom < restingSafeAreaBottom - 1 {
@@ -721,11 +753,18 @@ struct StudentQuestionHomeView: View {
       .fixedSize()
   }
 
+  /// The algebra keys, or the system keyboard still rising over them.
+  var isAlgebraPadUp: Bool {
+    keyboardMode == .algebra || algebraPadLingers
+  }
+
   /// The algebra keys, over the bottom of the screen while they are the
-  /// keyboard.
+  /// keyboard. They sit where the system keyboard does, under it: switching
+  /// to them only takes the system keyboard away, and switching back slides
+  /// it up over them, so the background never shows in between.
   @ViewBuilder
   func algebraKeyboard(_ layout: QuestionHomeLayout) -> some View {
-    if mode == .text, keyboardMode == .algebra {
+    if mode == .text, isAlgebraPadUp {
       VStack(spacing: 0) {
         Rectangle()
           .fill(theme.brandControlBorder)
@@ -748,6 +787,17 @@ struct StudentQuestionHomeView: View {
         algebraKeyboardHeight = height
       }
       .frame(width: layout.size.width, height: layout.availableHeight, alignment: .bottom)
+      // At the bottom of the screen at rest, not of the space left above a
+      // keyboard: Android shrinks that while its keyboard is up, and the keys
+      // would ride on top of it rather than wait underneath. Zero on iOS.
+      .offset(y: max(0, layout.size.height - layout.availableHeight))
+      // In and out with no fade: a fade is the background showing through.
+      .transition(.identity)
+#if os(Android)
+      .onAppear {
+        releaseKeyboardForPad()
+      }
+#endif
     }
   }
 
@@ -906,15 +956,65 @@ struct StudentQuestionHomeView: View {
 #endif
 
   func chooseKeyboard(_ option: ChatComposerMode) {
-    keyboardMode = option
     if option == .algebra {
-      // The algebra keys are the keyboard now, and the system one gives up
-      // its space: dropping focus alone leaves it up on Android.
+      // The algebra keys are the keyboard now, drawn under the system one,
+      // which goes away to show them: dropping focus alone leaves it up on
+      // Android.
+#if os(Android)
+      let isPadDrawn = algebraPadLingers
+#endif
+      algebraPadLingers = false
+      keyboardMode = .algebra
       isQuestionFocused = false
+#if os(Android)
+      if isPadDrawn {
+        SoftKeyboard.dismiss()
+      } else {
+        dismissKeyboardOncePadIsDrawn()
+      }
+#else
       SoftKeyboard.dismiss()
+#endif
     } else {
       pendingFormulaLatex = ""
+      holdAlgebraPadUntilKeyboardIsUp()
       isQuestionFocused = true
+    }
+  }
+
+#if os(Android)
+  /// Asked at once, the keyboard was gone a few frames before the keys were
+  /// drawn, and the scene behind the panel showed in between. It goes when
+  /// the keys appear instead, or after a moment should they not.
+  func dismissKeyboardOncePadIsDrawn() {
+    keyboardWaitsForPad = true
+    Task { @MainActor in
+      try? await Task.sleep(nanoseconds: 400_000_000)
+      releaseKeyboardForPad()
+    }
+  }
+
+  func releaseKeyboardForPad() {
+    guard keyboardWaitsForPad else { return }
+    keyboardWaitsForPad = false
+    guard keyboardMode == .algebra else { return }
+    SoftKeyboard.dismiss()
+  }
+#endif
+
+  /// Hands the keyboard back to the system one, keeping the algebra keys
+  /// drawn under it until it has finished rising over them.
+  func holdAlgebraPadUntilKeyboardIsUp() {
+    guard keyboardMode == .algebra else { return }
+    algebraPadLingers = true
+    keyboardMode = .regular
+    algebraPadHandoff &+= 1
+    let handoff = algebraPadHandoff
+    Task { @MainActor in
+      await SoftKeyboard.waitUntilShown()
+      // Back to the algebra keys meanwhile, or handed off again since.
+      guard handoff == algebraPadHandoff, keyboardMode == .regular else { return }
+      algebraPadLingers = false
     }
   }
 
@@ -997,6 +1097,7 @@ struct StudentQuestionHomeView: View {
     photoURL = nil
     photoData = nil
     keyboardMode = .regular
+    algebraPadLingers = false
     mode = .photo
   }
 

@@ -91,6 +91,9 @@ enum AnalyticsEvent {
     static let chatSessionEnded = "chat_session_ended"
     static let studentChatStarted = "student_chat_started"
     static let sessionTypeChanged = "session_type_changed"
+    /// The teacher asked the student to turn on audio or video, and the answer.
+    static let mediaRequestSent = "media_request_sent"
+    static let mediaRequestAnswered = "media_request_answered"
     static let studentChatResponseTime = "student_chat_response_time"
 
     // Purchase
@@ -181,6 +184,7 @@ enum AnalyticsScreen {
     static let minutesPurchase       = "minutes_purchase"
     static let purchaseSuccess       = "purchase_success"
     static let paymentMethod         = "payment_method"
+    static let hostedCheckout        = "hosted_checkout"
     static let searchingTeacher      = "searching_teacher"
     static let notificationExplainer = "notification_explainer"
     static let documentsSuggestion   = "documents_suggestion"

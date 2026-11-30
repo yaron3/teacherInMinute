@@ -125,25 +125,48 @@ Mac keyboard, or clicking in Simulator.app itself, does not reach the field.
 If the on-screen keyboard is gone, set `ConnectHardwareKeyboard` false in
 `com.apple.iphonesimulator` and reboot the simulator.
 
+#### Staging accounts
+
+The staging project (`teacher-in-a-moment-staging`, a Debug build or
+`TIM_FIREBASE_ENV=Staging`) holds only test data. On a simulator build that
+talks to staging, Claude may create test accounts and drive sign-up and
+onboarding itself, filling in everything except the password: the password
+still goes to the hosted Firebase Auth, so the user types it (`123456`) in the
+simulator panel. Record every staging account in the table below.
+
+| Role | Email | Password | Display name |
+|------|-------|----------|--------------|
+| Teacher | `teacher_demo_staging@example.com` | `123456` | Ton Din |
+
+This covers staging only. On a build pointed at production (`TIM_FIREBASE_ENV=Prod`,
+the demo accounts above), the user still types the password.
+
 Create new accounts only when the screen being captured *is* a sign-up or
 onboarding step, since those screens cannot be reached on an existing account.
 Record any new account in the set's README with role, email, password and
 display name.
 
-### Never send a demo question to a real teacher
+### Demo questions reach demo teachers only
 
-Dispatch fans a question out to every online teacher matching its topic
-(`WAVE_SIZES = [3, 5, 10]`), so a demo question can reach a real person and bill
-them for a real session. Before submitting one:
+The backend keeps a demo question away from real teachers. A question asked by
+a student marked `isDemoUser` (`users/{uid}`, set from the admin console) is
+stamped `askedByDemoUser`, and dispatch invites only demo teachers to it, in
+every wave, backfill and refill (`rosterFor` in
+`backend/Firebase/functions/src/dispatch.ts`). `acceptInvite` refuses anyone
+else. With no demo teacher online, nobody is paged and the question ends
+unanswered. Live on staging and production since 2026-11-30.
 
-1. Read `onlineTeachers` in RTDB and see who is actually online.
-2. Pick a topic **no live teacher covers** and give it only to the demo teacher.
-3. Re-check immediately before submitting — presence changes.
+That holds only for an asker marked `isDemoUser`. The four standing demo
+accounts are marked in production. Mark any new demo or staging account before
+asking with it. An unmarked account is treated as a real student, and its
+question goes to every online teacher.
 
-Take the demo teachers offline afterwards, and confirm `onlineTeachers` is back
-to what it was. Signing out does not clear presence on its own. Neither does
-closing or killing the app, for a teacher with a push token: the backend keeps
-a teacher whose app has gone silent available by push
+The protection is one-way. A demo teacher who is online still gets real
+students' questions, and accepting one starts a real, billed lesson. So take the
+demo teachers offline afterwards, and confirm `onlineTeachers` is back to what
+it was. Signing out does not clear presence on its own. Neither does closing or
+killing the app, for a teacher with a push token: the backend keeps a teacher
+whose app has gone silent available by push
 (`backend/Firebase/functions/src/keepAlive.ts`). Turn the toggle off in the app.
 
 ### Capture mechanics that are not obvious

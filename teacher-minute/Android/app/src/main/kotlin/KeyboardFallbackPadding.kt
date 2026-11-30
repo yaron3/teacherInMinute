@@ -16,6 +16,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.delay
 
 /**
@@ -40,6 +42,17 @@ internal fun keyboardShortfall(): Dp {
 
     fun measure() {
         val root = view.rootView
+        // Where the system reports the keyboard as an inset, the insets already
+        // lift the screen, frame by frame as the keyboard slides. The visible
+        // frame below jumps to the keyboard's full height at once, so while
+        // the inset is still animating up from zero the two disagree by most
+        // of a keyboard, and this used to pad the screen by that much on top:
+        // the whole screen leapt up and crept back down over a second.
+        val insets = ViewCompat.getRootWindowInsets(root)
+        if (insets?.isVisible(WindowInsetsCompat.Type.ime()) == true) {
+            if (obscuredPx != 0) obscuredPx = 0
+            return
+        }
         val visible = Rect()
         root.getWindowVisibleDisplayFrame(visible)
         val origin = IntArray(2)

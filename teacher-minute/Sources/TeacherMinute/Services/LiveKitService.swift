@@ -96,7 +96,11 @@ final class LiveKitService {
   /// Starts connecting in a task this service owns, so the connection carries
   /// on after the screen that asked for it goes away. Asking again for a room
   /// that is already connecting or connected joins that attempt.
-  func startConnecting(roomName: String, token: String, enableVideo: Bool) {
+  ///
+  /// `publishMicrophone` false joins to listen only: nothing is captured, and
+  /// the microphone needs no permission. A student who let only the teacher
+  /// turn on sound joins this way — see `LessonMediaRequest`.
+  func startConnecting(roomName: String, token: String, enableVideo: Bool, publishMicrophone: Bool = true) {
     if roomName == connectingRoomName, connectionPhase == .connecting || connectionPhase == .connected {
       return
     }
@@ -116,6 +120,7 @@ final class LiveKitService {
         roomName: roomName,
         token: token,
         enableVideo: enableVideo,
+        publishMicrophone: publishMicrophone,
         generation: generation
       )
     }
@@ -127,7 +132,13 @@ final class LiveKitService {
     return await connectTask.value
   }
 
-  private func connectWithRetries(roomName: String, token: String, enableVideo: Bool, generation: Int) async -> Bool {
+  private func connectWithRetries(
+    roomName: String,
+    token: String,
+    enableVideo: Bool,
+    publishMicrophone: Bool,
+    generation: Int
+  ) async -> Bool {
     for attempt in 1...Self.maxConnectAttempts {
       guard generation == connectGeneration, !Task.isCancelled else { return false }
       if attempt > 1 {
@@ -135,7 +146,13 @@ final class LiveKitService {
         guard generation == connectGeneration, !Task.isCancelled else { return false }
       }
       do {
-        try await connectOnce(roomName: roomName, token: token, enableVideo: enableVideo, generation: generation)
+        try await connectOnce(
+          roomName: roomName,
+          token: token,
+          enableVideo: enableVideo,
+          publishMicrophone: publishMicrophone,
+          generation: generation
+        )
         guard generation == connectGeneration else { return false }
         connectionPhase = .connected
         return true
@@ -148,7 +165,13 @@ final class LiveKitService {
     return false
   }
 
-  private func connectOnce(roomName: String, token: String, enableVideo: Bool, generation: Int) async throws {
+  private func connectOnce(
+    roomName: String,
+    token: String,
+    enableVideo: Bool,
+    publishMicrophone: Bool,
+    generation: Int
+  ) async throws {
     guard !roomName.isEmpty, !token.isEmpty else {
       throw LiveKitError.missingCredentials
     }
@@ -172,14 +195,15 @@ final class LiveKitService {
     }
     newRoom.add(delegate: adapter)
 
-    logger.info("[LiveKit] connecting room=\(roomName) video=\(enableVideo) url=\(Self.serverUrl)")
+    logger.info("[LiveKit] connecting room=\(roomName) video=\(enableVideo) mic=\(publishMicrophone) url=\(Self.serverUrl)")
     // The microphone is started while the room connects rather than published
     // after it, which saves the round trip a separate publish costs. A mic that
-    // will not publish still fails the connect, as it did before.
+    // will not publish still fails the connect, as it did before. A listener
+    // joins without one.
     try await newRoom.connect(
       url: Self.serverUrl,
       token: token,
-      connectOptions: ConnectOptions(enableMicrophone: true)
+      connectOptions: ConnectOptions(enableMicrophone: publishMicrophone)
     )
     logger.info("[LiveKit] room.connect returned state=\(String(describing: newRoom.connectionState)) localIdentity=\(String(describing: newRoom.localParticipant.identity)) remoteCount=\(newRoom.remoteParticipants.count) localTracks=\(newRoom.localParticipant.trackPublications.count)")
 
@@ -209,13 +233,14 @@ final class LiveKitService {
     startDiagnostics(roomName: roomName)
 #else
     let serverUrl = Self.serverUrl
-    logger.info("[LiveKit] Android connecting room=\(roomName) video=\(enableVideo) url=\(serverUrl)")
+    logger.info("[LiveKit] Android connecting room=\(roomName) video=\(enableVideo) mic=\(publishMicrophone) url=\(serverUrl)")
     try await Task.detached(priority: .userInitiated) {
       try AndroidLiveKitBridge.connect(
         serverUrl: serverUrl,
         roomName: roomName,
         token: token,
-        enableVideo: enableVideo
+        enableVideo: enableVideo,
+        publishMicrophone: publishMicrophone
       )
     }.value
     // A disconnect that landed while the blocking connect ran wants no room.
@@ -396,7 +421,7 @@ enum AndroidLiveKitBridge {
   )!
   private static let connectMethod = managerClass.getStaticMethodID(
     name: "connect",
-    sig: "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V"
+    sig: "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZ)V"
   )!
   private static let disconnectMethod = managerClass.getStaticMethodID(
     name: "disconnect",
@@ -419,7 +444,7 @@ enum AndroidLiveKitBridge {
     sig: "()Ljava/lang/String;"
   )!
 
-  static func connect(serverUrl: String, roomName: String, token: String, enableVideo: Bool) throws {
+  static func connect(serverUrl: String, roomName: String, token: String, enableVideo: Bool, publishMicrophone: Bool) throws {
     try jniContext {
       try managerClass.callStatic(
         method: connectMethod,
@@ -428,7 +453,8 @@ enum AndroidLiveKitBridge {
           serverUrl.toJavaParameter(options: [.kotlincompat]),
           roomName.toJavaParameter(options: [.kotlincompat]),
           token.toJavaParameter(options: [.kotlincompat]),
-          enableVideo.toJavaParameter(options: [.kotlincompat])
+          enableVideo.toJavaParameter(options: [.kotlincompat]),
+          publishMicrophone.toJavaParameter(options: [.kotlincompat])
         ]
       )
     }

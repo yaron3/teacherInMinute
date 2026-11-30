@@ -34,6 +34,7 @@ final class MockChatSessionViewModel: ChatSessionViewModeling {
   var isMicMuted = false
   var isCameraOff = false
   var isCameraPausedForChat = false
+  var isListenOnly = false
   let participantName: String
   let participantImageURL: String
   let currentUserImageURL: String
@@ -141,7 +142,7 @@ final class MockChatSessionViewModel: ChatSessionViewModeling {
 
   func mediaQuality() -> SessionMediaQuality { .good }
 
-  func connectMedia(enableVideo: Bool) {
+  func connectMedia(enableVideo: Bool, publishMicrophone: Bool) {
     mediaConnectionPhase = .connected
   }
 
@@ -166,6 +167,59 @@ final class MockChatSessionViewModel: ChatSessionViewModeling {
   func simulatePeerConversationType(_ conversationType: String) {
     sharedConversationType = conversationType
     onSessionDetailsUpdated?()
+  }
+
+  // MARK: Asking for sound or video
+  //
+  // No other side: `simulateTeacherMediaRequest` and `simulateStudentAnswer`
+  // play it.
+
+  private(set) var outgoingMediaRequestType: String?
+  private(set) var mediaRequestOutcome: LessonMediaRequestOutcome?
+  private(set) var incomingMediaRequestType: String?
+
+  func sendMediaRequest(_ conversationType: String) async -> String? {
+    outgoingMediaRequestType = conversationType
+    mediaRequestOutcome = nil
+    return nil
+  }
+
+  func cancelMediaRequest() {
+    outgoingMediaRequestType = nil
+  }
+
+  func answerMediaRequest(_ answer: LessonMediaAnswer) async -> String? {
+    guard let type = incomingMediaRequestType else { return nil }
+    incomingMediaRequestType = nil
+    if answer != .decline {
+      lastSeenSharedConversationType = type
+      sharedConversationType = type
+    }
+    return nil
+  }
+
+  func acknowledgeMediaRequestOutcome() {
+    mediaRequestOutcome = nil
+  }
+
+  /// Plays the teacher asking this student for audio or video. Nil takes it back.
+  func simulateTeacherMediaRequest(_ conversationType: String?) {
+    incomingMediaRequestType = conversationType
+  }
+
+  /// Plays the student answering this teacher's ask, switching the lesson on
+  /// an approval as the real student does.
+  func simulateStudentAnswer(_ answer: LessonMediaAnswer) {
+    guard let type = outgoingMediaRequestType else { return }
+    outgoingMediaRequestType = nil
+    switch answer {
+    case .full:
+      mediaRequestOutcome = .approvedFull(type)
+    case .teacherOnly:
+      mediaRequestOutcome = .approvedTeacherOnly(type)
+    case .decline:
+      mediaRequestOutcome = .declined(type)
+    }
   }
 
   /// Plays the other participant muting their microphone or turning off their

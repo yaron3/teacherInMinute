@@ -220,6 +220,7 @@ struct PlatformIcon: View {
 	  case "arrow.up.arrow.down": 				return "↕"
 	  case "wand.and.stars":					return "🪄"
 	  case "plus":								return "＋"
+	  case "minus":								return "－"
 		
 	  default:
 		logger.error("!!! icon: \(systemName) is missing !!!")

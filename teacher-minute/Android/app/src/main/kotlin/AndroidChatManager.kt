@@ -385,6 +385,46 @@ object AndroidChatManager {
         return row.toString()
     }
 
+    /**
+     * The teacher's ask to turn on audio or video, and the student's answer:
+     * the teacher writes `requested` (or `cancelled`), the student answers
+     * `approvedFull`, `approvedTeacherOnly` or `declined` under the same
+     * request id. See `LessonMediaRequest` on the Swift side.
+     */
+    @JvmStatic
+    fun setMediaRequest(questionId: String, status: String, requestId: String, conversationType: String) {
+        val ref = FirebaseDatabase.getInstance()
+            .getReference("questions")
+            .child(questionId)
+            .child("mediaRequest")
+        val payload = mapOf(
+            "status" to status,
+            "requestId" to requestId,
+            "conversationType" to conversationType,
+            "updatedAt" to ServerValue.TIMESTAMP
+        )
+        Tasks.await(ref.setValue(payload), TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    }
+
+    @JvmStatic
+    fun fetchMediaRequestJson(questionId: String): String {
+        val snapshot = Tasks.await(
+            FirebaseDatabase.getInstance()
+                .getReference("questions")
+                .child(questionId)
+                .child("mediaRequest")
+                .get(),
+            TIMEOUT_SECONDS,
+            TimeUnit.SECONDS
+        )
+
+        val row = JSONObject()
+        snapshot.child("status").getValue(String::class.java)?.let { row.put("status", it) }
+        snapshot.child("requestId").getValue(String::class.java)?.let { row.put("requestId", it) }
+        snapshot.child("conversationType").getValue(String::class.java)?.let { row.put("conversationType", it) }
+        return row.toString()
+    }
+
     @JvmStatic
     fun fetchMediaPendingJson(questionId: String): String {
         val snapshot = Tasks.await(

@@ -64,8 +64,18 @@ enum BoardAuthor: Equatable {
 struct WhiteboardView: View {
   let viewModel: any ChatSessionViewModeling
   static let logicalSize = CGSize(width: 2000, height: 2000)
-  static let minZoom: CGFloat = 1.0
-  static let maxZoom: CGFloat = 6.0
+  /// Zoom is measured against the board as it opens (`baseViewportSize`):
+  /// 100% is that view and the closest the board comes; zooming out goes down
+  /// to 25%, a window four times as wide and four times as tall.
+  static let openingZoom: CGFloat = 1.0
+  static let minZoom: CGFloat = 0.25
+  static let maxZoom: CGFloat = WhiteboardView.openingZoom
+  /// One press of + or −. Two presses halve or double the zoom, so 100%, 50%
+  /// and 25% are each a whole number of presses away.
+  static let zoomStep: CGFloat = 1.41421356
+  /// Pinches and repeated steps drift by fractions; a zoom this close to a
+  /// limit counts as being at it.
+  static let zoomTolerance: CGFloat = 0.01
   
   let strokes: [BoardStroke]
   let revision: String
@@ -81,6 +91,14 @@ struct WhiteboardView: View {
   @State var shapeStartLogical: CGPoint?
   @State var viewport: CGRect = CGRect(origin: .zero, size: WhiteboardView.logicalSize)
   @State var viewportInitialized = false
+  /// The viewport size at 100%: what the board shows when it opens.
+  @State var baseViewportSize: CGSize = WhiteboardView.logicalSize
+  @State var zoom: CGFloat = WhiteboardView.openingZoom
+  /// Android's pinch reports magnification since it began, not per step.
+  @State var lastPinchMagnification: CGFloat = 1
+  /// A pinch is under way (Android), so the finger that touched first and
+  /// started a stroke is not drawing.
+  @State var isPinching = false
   @State var isMoveMode = false
   @State var lastMoveDragTranslation: CGSize = .zero
   @State var selectedTool: DrawingTool = .pen
@@ -390,7 +408,7 @@ struct WhiteboardView: View {
 
 	  Spacer()
 
-	  if isCompact {
+	  if isCompact || isZoomedIn {
 		Button {
 		  trackTap("whiteboard_move_mode")
 		  activeStroke.removeAll()
@@ -409,7 +427,10 @@ struct WhiteboardView: View {
 		  .clipShape(Circle())
 		}
 		.buttonStyle(.plain)
+		.accessibilityIdentifier("whiteboard_move_mode")
+	  }
 
+	  if isCompact {
 		Button {
 		  trackTap("whiteboard_maximize")
 		  isMaximized.toggle()
@@ -449,7 +470,7 @@ struct WhiteboardView: View {
   /// class the whole board is already on screen.
   @ViewBuilder
   func jumpToPeerButton(viewSize: CGSize) -> some View {
-	if usesScrollableViewport(viewSize: viewSize), isPeerOffscreen {
+	if canPan(viewSize: viewSize), isPeerOffscreen {
 	  Button(action: { trackTap("whiteboard_jump_to_peer"); jumpToPeer() }) {
 		HStack(spacing: 6) {
 		  PlatformIcon(
@@ -472,6 +493,63 @@ struct WhiteboardView: View {
 	  .buttonStyle(.plain)
 	  .padding(12)
 	}
+  }
+
+  /// Closer than the board opens, so the board is bigger than the window onto
+  /// it even on iPad.
+  var isZoomedIn: Bool { zoom > Self.openingZoom + Self.zoomTolerance }
+  /// Farther out than the board opens, so its edges may be on screen.
+  var isZoomedOut: Bool { zoom < Self.openingZoom - Self.zoomTolerance }
+  var canZoomIn: Bool { zoom < Self.maxZoom - Self.zoomTolerance }
+  var canZoomOut: Bool { zoom > Self.minZoom + Self.zoomTolerance }
+
+  var zoomControls: some View {
+	HStack(spacing: 0) {
+	  Button {
+		trackTap("whiteboard_zoom_out")
+		zoomByStep(zoomingIn: false)
+	  } label: {
+		PlatformIcon(
+		  systemName: "minus",
+		  size: 14,
+		  weight: .bold,
+		  color: canZoomOut ? theme.primaryText : theme.secondaryText.opacity(0.45)
+		)
+		.frame(width: 32, height: 32)
+	  }
+	  .buttonStyle(.plain)
+	  .disabled(!canZoomOut)
+	  .accessibilityLabel(Text(viewModel.boardZoomOutLabel))
+	  .accessibilityIdentifier("whiteboard_zoom_out")
+
+	  Text(viewModel.boardZoomText(for: Double(zoom)))
+		.font(.system(size: 11, weight: .semibold))
+		.foregroundStyle(theme.secondaryText)
+		.frame(width: 38)
+		.accessibilityIdentifier("whiteboard_zoom_level")
+
+	  Button {
+		trackTap("whiteboard_zoom_in")
+		zoomByStep(zoomingIn: true)
+	  } label: {
+		PlatformIcon(
+		  systemName: "plus",
+		  size: 14,
+		  weight: .bold,
+		  color: canZoomIn ? theme.primaryText : theme.secondaryText.opacity(0.45)
+		)
+		.frame(width: 32, height: 32)
+	  }
+	  .buttonStyle(.plain)
+	  .disabled(!canZoomIn)
+	  .accessibilityLabel(Text(viewModel.boardZoomInLabel))
+	  .accessibilityIdentifier("whiteboard_zoom_in")
+	}
+	.padding(.horizontal, 2)
+	.background(theme.cardBackground.opacity(0.92))
+	.clipShape(Capsule())
+	.overlay(Capsule().stroke(theme.controlBorder, lineWidth: 1))
+	.padding(12)
   }
 
   func toolButton(_ tool: DrawingTool) -> some View {
@@ -640,6 +718,19 @@ struct WhiteboardView: View {
 		.stroke(myAuthor.color(theme: theme), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
 	  }
 
+	  // Zoomed out, the window reaches past the board: its edge shows where
+	  // the other side can see.
+	  if isZoomedOut {
+		Path { path in
+		  for edge in visibleBoardEdges(viewSize: viewSize) {
+			path.move(to: edge.0)
+			path.addLine(to: edge.1)
+		  }
+		}
+		.stroke(theme.controlBorder, lineWidth: 1)
+		.allowsHitTesting(false)
+	  }
+
       if let peerViewport, !isCompact {
 		let rect = logicalRectToView(peerViewport, viewSize: viewSize)
 		Rectangle()
@@ -662,6 +753,9 @@ struct WhiteboardView: View {
 	.overlay(alignment: .bottomTrailing) {
 	  jumpToPeerButton(viewSize: viewSize)
 	}
+	.overlay(alignment: .bottomLeading) {
+	  zoomControls
+	}
 	.boardCanvasIdentifier()
   }
   
@@ -669,7 +763,7 @@ struct WhiteboardView: View {
 	func gestureLayer(viewSize: CGSize) -> some View {
 #if canImport(UIKit) && !os(Android)
 	BoardGestureLayer(
-	  allowPanZoom: usesScrollableViewport(viewSize: viewSize),
+	  allowPan: canPan(viewSize: viewSize),
 	  isMoveMode: isMoveMode,
 	  onDrawBegin: { viewPoint in
 		if selectedTool == .eraser {
@@ -727,6 +821,7 @@ struct WhiteboardView: View {
 	  .gesture(
 		DragGesture(minimumDistance: 0)
 		  .onChanged { value in
+			guard !isPinching else { return }
 			if isMoveMode {
 			  let delta = CGSize(
 				width: value.translation.width - lastMoveDragTranslation.width,
@@ -782,9 +877,49 @@ struct WhiteboardView: View {
 			onStrokeFinished(completed)
 		  }
 	  )
+	  .simultaneousGesture(
+		MagnifyGesture()
+		  .onChanged { value in
+			if !isPinching {
+			  // The first finger down already began a stroke; a pinch is not
+			  // drawing, so drop it and let the drag's end commit nothing.
+			  isPinching = true
+			  lastPinchMagnification = 1
+			  activeStroke.removeAll()
+			  shapeStartLogical = nil
+			  isDrawGestureBlocked = true
+			}
+			guard lastPinchMagnification > 0 else { return }
+			let step = value.magnification / lastPinchMagnification
+			lastPinchMagnification = value.magnification
+			// SkipUI reports the fingers' centre, less this step's movement, as
+			// `startLocation`: close enough to zoom about.
+			applyPinch(scale: step, center: value.startLocation, viewSize: viewSize)
+		  }
+		  .onEnded { _ in
+			isPinching = false
+			lastPinchMagnification = 1
+		  }
+	  )
 #endif
   }
   
+  /// The board's edges, in view points, cut to the canvas. Only what is on
+  /// screen is drawn: a shape reaching past the canvas would stretch the
+  /// canvas's accessibility frame off screen with it.
+  func visibleBoardEdges(viewSize: CGSize) -> [(CGPoint, CGPoint)] {
+	let board = logicalRectToView(CGRect(origin: .zero, size: Self.logicalSize), viewSize: viewSize)
+	let left = max(board.minX, 0), right = min(board.maxX, viewSize.width)
+	let top = max(board.minY, 0), bottom = min(board.maxY, viewSize.height)
+	guard left < right, top < bottom else { return [] }
+	var edges: [(CGPoint, CGPoint)] = []
+	if board.minX >= 0 { edges.append((CGPoint(x: board.minX, y: top), CGPoint(x: board.minX, y: bottom))) }
+	if board.maxX <= viewSize.width { edges.append((CGPoint(x: board.maxX, y: top), CGPoint(x: board.maxX, y: bottom))) }
+	if board.minY >= 0 { edges.append((CGPoint(x: left, y: board.minY), CGPoint(x: right, y: board.minY))) }
+	if board.maxY <= viewSize.height { edges.append((CGPoint(x: left, y: board.maxY), CGPoint(x: right, y: board.maxY))) }
+	return edges
+  }
+
   // MARK: - Coordinate conversion
   
   func logicalToView(_ point: CGPoint, viewSize: CGSize) -> CGPoint {
@@ -819,6 +954,7 @@ struct WhiteboardView: View {
   func initializeViewportIfNeeded(viewSize: CGSize, force: Bool = false) {
 	guard viewSize.width > 0, viewSize.height > 0 else { return }
 	if viewportInitialized && !force { return }
+	let isResize = viewportInitialized
 	viewportInitialized = true
 	
 	let logical = Self.logicalSize
@@ -850,6 +986,21 @@ struct WhiteboardView: View {
 		viewportSize = CGSize(width: logical.width, height: logical.width / viewAspect)
 	  }
 	}
+	baseViewportSize = viewportSize
+
+	// A resize (maximize, rotation, the keyboard) keeps the zoom and the spot
+	// being looked at; only the first layout places the board afresh.
+	if isResize {
+	  let size = CGSize(width: viewportSize.width / zoom, height: viewportSize.height / zoom)
+	  viewport = clampedViewport(CGRect(
+		x: viewport.midX - size.width / 2,
+		y: viewport.midY - size.height / 2,
+		width: size.width,
+		height: size.height
+	  ))
+	  onViewportChanged(viewport)
+	  return
+	}
 	
 	let viewportOriginY: CGFloat = usesScrollableViewport(viewSize: viewSize)
 	  ? bounds.minY
@@ -864,9 +1015,15 @@ struct WhiteboardView: View {
 	)
 	onViewportChanged(viewport)
   }
+
+  /// The board pans wherever it is bigger than the window onto it: always on a
+  /// phone, and on iPad once zoomed in.
+  func canPan(viewSize: CGSize) -> Bool {
+	usesScrollableViewport(viewSize: viewSize) || isZoomedIn
+  }
   
   func applyPan(translation: CGSize, viewSize: CGSize) {
-	guard usesScrollableViewport(viewSize: viewSize), viewSize.width > 0, viewSize.height > 0 else { return }
+	guard canPan(viewSize: viewSize), viewSize.width > 0, viewSize.height > 0 else { return }
 	let dxLogical = -translation.width * viewport.width / viewSize.width
 	let dyLogical = -translation.height * viewport.height / viewSize.height
 	let proposed = CGRect(
@@ -880,34 +1037,55 @@ struct WhiteboardView: View {
   }
   
   func applyPinch(scale: CGFloat, center: CGPoint, viewSize: CGSize) {
-	guard usesScrollableViewport(viewSize: viewSize), viewSize.width > 0, viewSize.height > 0 else { return }
-	let logical = Self.logicalSize
-	let currentZoom = logical.width / viewport.width
-	let targetZoom = max(Self.minZoom, min(Self.maxZoom, currentZoom * scale))
-	let newWidth = logical.width / targetZoom
-	let newHeight = newWidth * (viewport.height / viewport.width)
-	
-	let focusLogical = viewToLogical(center, viewSize: viewSize)
-	let fractionX = (focusLogical.x - viewport.origin.x) / max(viewport.width, 0.001)
-	let fractionY = (focusLogical.y - viewport.origin.y) / max(viewport.height, 0.001)
-	
-	let proposed = CGRect(
-	  x: focusLogical.x - fractionX * newWidth,
-	  y: focusLogical.y - fractionY * newHeight,
-	  width: newWidth,
-	  height: newHeight
-	)
-	viewport = clampedViewport(proposed)
+	guard viewSize.width > 0, viewSize.height > 0, scale > 0 else { return }
+	setZoom(zoom * scale, about: viewToLogical(center, viewSize: viewSize))
+  }
+
+  /// + and − zoom about the middle of what is on screen.
+  func zoomByStep(zoomingIn: Bool) {
+	let target = zoomingIn ? zoom * Self.zoomStep : zoom / Self.zoomStep
+	setZoom(target, about: CGPoint(x: viewport.midX, y: viewport.midY))
+  }
+
+  /// Zooms to `target`, clamped to 25%–100%, keeping the board point under
+  /// `focus` where it is on screen.
+  func setZoom(_ target: CGFloat, about focus: CGPoint) {
+	guard viewport.width > 0, viewport.height > 0 else { return }
+	var newZoom = min(max(target, Self.minZoom), Self.maxZoom)
+	if newZoom - Self.minZoom < Self.zoomTolerance { newZoom = Self.minZoom }
+	if Self.maxZoom - newZoom < Self.zoomTolerance { newZoom = Self.maxZoom }
+
+	let newSize = CGSize(width: baseViewportSize.width / newZoom, height: baseViewportSize.height / newZoom)
+	let fractionX = (focus.x - viewport.origin.x) / viewport.width
+	let fractionY = (focus.y - viewport.origin.y) / viewport.height
+	zoom = newZoom
+	viewport = clampedViewport(CGRect(
+	  x: focus.x - fractionX * newSize.width,
+	  y: focus.y - fractionY * newSize.height,
+	  width: newSize.width,
+	  height: newSize.height
+	))
+	// At or below the opening zoom on iPad there is nothing left to pan.
+	if !isZoomedIn && !isCompact { isMoveMode = false }
 	onViewportChanged(viewport)
   }
   
+  /// Keeps the window on the board. On an axis where the window is at least
+  /// as wide as the board (iPad as it opens, a phone zoomed far
+  /// out) the board sits centred.
   func clampedViewport(_ rect: CGRect) -> CGRect {
 	let bounds = logicalBounds
 	var r = rect
-	let maxX = max(bounds.minX, bounds.maxX - r.width)
-	let maxY = max(bounds.minY, bounds.maxY - r.height)
-	r.origin.x = min(max(r.origin.x, bounds.minX), maxX)
-	r.origin.y = min(max(r.origin.y, bounds.minY), maxY)
+	if r.width >= bounds.width {
+	  r.origin.x = bounds.midX - r.width / 2
+	} else {
+	  r.origin.x = min(max(r.origin.x, bounds.minX), bounds.maxX - r.width)
+	}
+	if r.height >= bounds.height {
+	  r.origin.y = bounds.midY - r.height / 2
+	} else {
+	  r.origin.y = min(max(r.origin.y, bounds.minY), bounds.maxY - r.height)
+	}
 	return r
   }
 }
@@ -927,7 +1105,7 @@ extension View {
 
 #if canImport(UIKit) && !os(Android)
 private struct BoardGestureLayer: UIViewRepresentable {
-  let allowPanZoom: Bool
+  let allowPan: Bool
   let isMoveMode: Bool
   let onDrawBegin: (CGPoint) -> Void
   let onDrawChanged: (CGPoint) -> Void
@@ -976,7 +1154,7 @@ private struct BoardGestureLayer: UIViewRepresentable {
   }
   
   func updateUIView(_ uiView: UIView, context: Context) {
-	context.coordinator.allowPanZoom = allowPanZoom
+	context.coordinator.allowPan = allowPan
 	context.coordinator.isMoveMode = isMoveMode
 	context.coordinator.onDrawBegin = onDrawBegin
 	context.coordinator.onDrawChanged = onDrawChanged
@@ -984,12 +1162,11 @@ private struct BoardGestureLayer: UIViewRepresentable {
 	context.coordinator.onDrawCancelled = onDrawCancelled
 	context.coordinator.onPan = onPan
 	context.coordinator.onPinch = onPinch
-	context.coordinator.panRecognizer?.isEnabled = allowPanZoom
-	context.coordinator.pinchRecognizer?.isEnabled = allowPanZoom
+	context.coordinator.panRecognizer?.isEnabled = allowPan
   }
   
   final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-	var allowPanZoom: Bool = true
+	var allowPan: Bool = true
 	var isMoveMode: Bool = false
 	var onDrawBegin: (CGPoint) -> Void
 	var onDrawChanged: (CGPoint) -> Void
@@ -1025,7 +1202,7 @@ private struct BoardGestureLayer: UIViewRepresentable {
 			onDrawCancelled()
 			gesture.setTranslation(.zero, in: view)
 		  case .changed:
-			guard allowPanZoom else { return }
+			guard allowPan else { return }
 			let translation = gesture.translation(in: view)
 			onPan(CGSize(width: translation.x, height: translation.y))
 			gesture.setTranslation(.zero, in: view)
@@ -1051,7 +1228,7 @@ private struct BoardGestureLayer: UIViewRepresentable {
 	}
 	
 	@objc func handlePan(_ gesture: UIPanGestureRecognizer) {
-	  guard allowPanZoom, let view = gesture.view else { return }
+	  guard allowPan, let view = gesture.view else { return }
 	  switch gesture.state {
 		case .changed:
 		  let translation = gesture.translation(in: view)
@@ -1063,7 +1240,7 @@ private struct BoardGestureLayer: UIViewRepresentable {
 	}
 	
 	@objc func handlePinch(_ gesture: UIPinchGestureRecognizer) {
-	  guard allowPanZoom, let view = gesture.view else { return }
+	  guard let view = gesture.view else { return }
 	  switch gesture.state {
 		case .changed:
 		  let center = gesture.location(in: view)

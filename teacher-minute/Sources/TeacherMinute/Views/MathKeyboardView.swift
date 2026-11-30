@@ -39,6 +39,14 @@ struct MathKey: Identifiable {
 
 struct MathKeyboardView: View {
     let onAction: (MathKeyboardAction) -> Void
+    /// False for a copy that is only measured, never touched: its keys are
+    /// drawn as plain labels, with nothing in them to take a tap from the
+    /// controls the copy lies over. `allowsHitTesting(false)` is not enough
+    /// for that on Android, where SkipUI still catches the touch.
+    var isInteractive = true
+    /// The card is at least this tall, its keys at the top: the lesson chat
+    /// makes it as tall as the system keyboard it stands in for.
+    var minHeight: CGFloat = 0
     @Environment(\.colorScheme) var colorScheme
 
     var theme: AppTheme { AppTheme(colorScheme: colorScheme) }
@@ -101,25 +109,34 @@ struct MathKeyboardView: View {
             }
         }
         .padding(8)
+        .frame(minHeight: minHeight, alignment: .top)
         .background(theme.cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     @ViewBuilder
     func keyButton(_ key: MathKey) -> some View {
-        Button {
-            trackTap("math_key", detail: key.label)
-            onAction(key.action)
-        } label: {
-            Text(key.label)
-                .font(font(for: key.style))
-                .foregroundStyle(foreground(for: key.style))
-                .frame(maxWidth: .infinity)
-                .frame(height: 40)
-                .background(background(for: key.style))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        if isInteractive {
+            Button {
+                trackTap("math_key", detail: key.label)
+                onAction(key.action)
+            } label: {
+                keyLabel(key)
+            }
+            .buttonStyle(.plain)
+        } else {
+            keyLabel(key)
         }
-        .buttonStyle(.plain)
+    }
+
+    func keyLabel(_ key: MathKey) -> some View {
+        Text(key.label)
+            .font(font(for: key.style))
+            .foregroundStyle(foreground(for: key.style))
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .background(background(for: key.style))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     func font(for style: MathKey.KeyStyle) -> Font {

@@ -242,6 +242,12 @@ export interface QuestionDoc {
   demoTeacherUid?: string;
   /** Simulated without the local AI service — replies come from Remote Config. */
   demoFallback?: boolean;
+  /** Asked by a student marked as a demo user (`users/{uid}.isDemoUser`, see
+   *  ./demoUsers), stamped by createQuestion. Dispatch invites only demo
+   *  teachers to it, so a demo question never pages or bills a real teacher.
+   *  Unrelated to `isDemo`, which marks a question the demo-student service
+   *  simulated. */
+  askedByDemoUser?: boolean;
 }
 
 // ─── Firestore — questions/{qid}/invites/{tid} ───────────────────────────────
@@ -347,6 +353,10 @@ export interface PaymentCheckoutDoc {
   tranzilaThtk?: string;
   /** Wallet the buyer picked, e.g. "apple_pay", "credit_card". Undefined means default PayPal flow. */
   paymentMethod?: string;
+  /** For a checkout opened by the web client: the page to come back to when
+   *  the payment pages finish, instead of the app's `teacherminute://` link.
+   *  Always one of the project's own Hosting origins (allowedWebReturnUrl). */
+  webReturnUrl?: string;
 }
 
 // ─── Firestore — users/{uid} ─────────────────────────────────────────────────
