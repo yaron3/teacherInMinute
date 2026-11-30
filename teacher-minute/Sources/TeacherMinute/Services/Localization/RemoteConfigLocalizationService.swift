@@ -1317,6 +1317,26 @@ enum LocalizationKey {
         "Block %@?": "fmt_block_teacher_confirm",
         "Could not load your blocked teachers. Check your connection and try again.": "blocked_teachers_load_failed",
         "Could not send. Check your connection and try again.": "report_send_failed",
+        // The teacher asking the student to turn on audio or video, and the
+        // answer (LessonMediaRequest). Each audio/video pair reduces to one
+        // generated key, so all of them are named here.
+        "Your teacher wants to turn on audio": "media_request_title_audio",
+        "Your teacher wants to turn on video": "media_request_title_video",
+        "You can both talk, or just listen to your teacher and reply in the chat.": "media_request_message_audio",
+        "You can both be on camera, or just watch and listen to your teacher and reply in the chat.": "media_request_message_video",
+        "Audio for both of us": "media_request_full_audio",
+        "Video for both of us": "media_request_full_video",
+        "Only my teacher's microphone": "media_request_teacher_only_audio",
+        "Only my teacher's camera and microphone": "media_request_teacher_only_video",
+        "No thanks": "media_request_decline",
+        "Asked the student to turn on audio — waiting for an answer. Tap to cancel.": "media_request_pending_audio",
+        "Asked the student to turn on video — waiting for an answer. Tap to cancel.": "media_request_pending_video",
+        "The student turned on audio.": "media_request_outcome_full_audio",
+        "The student turned on video.": "media_request_outcome_full_video",
+        "The student will listen — only your microphone is on.": "media_request_outcome_teacher_only_audio",
+        "The student will watch and listen — only your camera and microphone are on.": "media_request_outcome_teacher_only_video",
+        "The student declined audio.": "media_request_outcome_declined_audio",
+        "The student declined video.": "media_request_outcome_declined_video",
     ]
 
     /// Deterministic three-word snake-case slug for any source string that

@@ -59,7 +59,7 @@ object AndroidLiveKitManager {
     }
 
     @JvmStatic
-    fun connect(serverUrl: String, roomName: String, token: String, enableVideo: Boolean) {
+    fun connect(serverUrl: String, roomName: String, token: String, enableVideo: Boolean, publishMicrophone: Boolean) {
         if (serverUrl.isBlank() || roomName.isBlank() || token.isBlank()) {
             throw IllegalArgumentException("Missing LiveKit server URL, room, or token")
         }
@@ -70,16 +70,18 @@ object AndroidLiveKitManager {
         runBlocking {
             disconnectExisting()
 
-            Log.i(TAG, "Connecting room=$roomName video=$enableVideo url=$serverUrl")
+            Log.i(TAG, "Connecting room=$roomName video=$enableVideo mic=$publishMicrophone url=$serverUrl")
             val newRoom = LiveKit.create(appContext)
             try {
-                // The microphone is published as part of the connect. The camera
-                // is not: it is only started by the guarded call below, so one
-                // that will not start cannot fail the whole connect.
+                // The microphone is published as part of the connect, unless
+                // this side joins only to listen (a student who let only the
+                // teacher turn sound on). The camera is not: it is only started
+                // by the guarded call below, so one that will not start cannot
+                // fail the whole connect.
                 newRoom.connect(
                     url = serverUrl,
                     token = token,
-                    options = ConnectOptions(audio = true, video = false)
+                    options = ConnectOptions(audio = publishMicrophone, video = false)
                 )
             } catch (t: Throwable) {
                 // Swift retries a failed connect with a fresh room, so this one
@@ -88,7 +90,7 @@ object AndroidLiveKitManager {
                 throw t
             }
 
-            val audioEnabled = newRoom.localParticipant.setMicrophoneEnabled(true)
+            val audioEnabled = !publishMicrophone || newRoom.localParticipant.setMicrophoneEnabled(true)
             if (!audioEnabled) {
                 newRoom.disconnect()
                 newRoom.release()

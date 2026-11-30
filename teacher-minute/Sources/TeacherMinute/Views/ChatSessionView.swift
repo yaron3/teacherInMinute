@@ -386,6 +386,21 @@ struct ChatSessionView: View {
       message: viewModel.peerUpgradeMessage(for: pendingPeerConversationType ?? ""),
       actions: peerUpgradeActions
     )
+    // The teacher asking this student to turn on audio or video. Like the
+    // drawing request, only the actions answer it.
+    .appDialog(
+      viewModel.mediaRequestTitle(for: viewModel.incomingMediaRequestType ?? ""),
+      isPresented: Binding(
+        get: { isMediaRequestDialogVisible },
+        set: { _ in }
+      ),
+      message: viewModel.mediaRequestMessage(for: viewModel.incomingMediaRequestType ?? ""),
+      actions: mediaRequestActions
+    )
+    .onChange(of: viewModel.mediaRequestOutcome) { _, outcome in
+      guard let outcome else { return }
+      receiveMediaRequestOutcome(outcome)
+    }
     .appDialog(
       viewModel.peerSetupTitle(for: peerSetupPrompt ?? .cancelled),
       isPresented: Binding(
@@ -424,6 +439,127 @@ struct ChatSessionView: View {
       message: viewModel.drawDeclinedMessage,
       actions: [AppDialogAction(viewModel.okLabel)]
     )
+  }
+
+  // MARK: Asking for sound or video
+
+  /// The student has an ask from the teacher to answer, and is in a lesson
+  /// that is running.
+  var isMediaRequestDialogVisible: Bool {
+    viewModel.incomingMediaRequestType != nil && !viewModel.isInSetup && !didRequestLessonEnd
+  }
+
+  /// Built from the ask as it stands, like `peerUpgradeActions`.
+  var mediaRequestActions: [AppDialogAction] {
+    let type = viewModel.incomingMediaRequestType ?? ""
+    return [
+      AppDialogAction(viewModel.mediaRequestFullLabel(for: type), identifier: "media_request_full") {
+        answerMediaRequest(.full, type: type)
+      },
+      AppDialogAction(viewModel.mediaRequestTeacherOnlyLabel(for: type), identifier: "media_request_teacher_only") {
+        answerMediaRequest(.teacherOnly, type: type)
+      },
+      AppDialogAction(viewModel.mediaRequestDeclineLabel, kind: .cancel, identifier: "media_request_decline") {
+        answerMediaRequest(.decline, type: type)
+      }
+    ]
+  }
+
+  /// Student: answers the teacher, then moves this side's media to match.
+  func answerMediaRequest(_ answer: LessonMediaAnswer, type: String) {
+    Task {
+      if let error = await viewModel.answerMediaRequest(answer) {
+        sessionTypeNotice = error
+        return
+      }
+      guard answer != .decline else { return }
+      pendingPeerConversationType = nil
+      await applyConversationType(type, listenOnly: answer == .teacherOnly)
+    }
+  }
+
+  /// Teacher: asks the student instead of switching. The line under the header
+  /// says it is waiting, and the answer arrives as `mediaRequestOutcome`.
+  func askStudentForMedia(_ type: String) {
+    guard viewModel.outgoingMediaRequestType == nil else {
+      isSessionTypePickerVisible = false
+      return
+    }
+    isChangingSessionType = true
+    sessionTypeNotice = nil
+    Task {
+      defer { isChangingSessionType = false }
+      if let error = await viewModel.sendMediaRequest(type) {
+        sessionTypeNotice = error
+        return
+      }
+      isSessionTypePickerVisible = false
+      isMediaPillExpanded = false
+    }
+  }
+
+  /// Teacher: the student answered. On a yes this side turns its own
+  /// microphone, and for video its camera, on — whichever way the student
+  /// chose, the teacher sends. The line saying so goes by itself after a while.
+  func receiveMediaRequestOutcome(_ outcome: LessonMediaRequestOutcome) {
+    Task {
+      try? await Task.sleep(nanoseconds: Self.mediaRequestOutcomeSeconds * 1_000_000_000)
+      if viewModel.mediaRequestOutcome == outcome {
+        viewModel.acknowledgeMediaRequestOutcome()
+      }
+    }
+    guard outcome.isApproved, !didRequestLessonEnd else { return }
+    // The student's switch of the lesson's medium is this side's own: it must
+    // not come back as a question to follow it.
+    viewModel.lastSeenSharedConversationType = outcome.conversationType
+    Task { await applyConversationType(outcome.conversationType) }
+  }
+
+  static let mediaRequestOutcomeSeconds: UInt64 = 8
+
+  /// The teacher's line about an ask: still waiting (tap to take it back), or
+  /// what the student answered (tap to dismiss). Nil when there is neither.
+  @ViewBuilder var mediaRequestNotice: some View {
+    if let outcome = viewModel.mediaRequestOutcome {
+      Button {
+        trackTap("chat_media_request_outcome_dismiss")
+        viewModel.acknowledgeMediaRequestOutcome()
+      } label: {
+        conditionLine(
+          icon: mediaRequestIcon(outcome.isApproved ? outcome.conversationType : nil),
+          text: viewModel.mediaRequestOutcomeNotice(for: outcome),
+          color: theme.warning
+        )
+      }
+      .buttonStyle(.plain)
+      .accessibilityIdentifier("chat_media_request_outcome")
+    } else if let pending = viewModel.outgoingMediaRequestType {
+      Button {
+        trackTap("chat_media_request_cancel")
+        viewModel.cancelMediaRequest()
+      } label: {
+        conditionLine(
+          icon: mediaRequestIcon(pending),
+          text: viewModel.mediaRequestPendingNotice(for: pending),
+          color: theme.warning
+        )
+      }
+      .buttonStyle(.plain)
+      .accessibilityIdentifier("chat_media_request_pending")
+    }
+  }
+
+  var hasMediaRequestNotice: Bool {
+    viewModel.mediaRequestOutcome != nil || viewModel.outgoingMediaRequestType != nil
+  }
+
+  /// The medium's icon, or the chat's for a lesson that stays in it.
+  func mediaRequestIcon(_ conversationType: String?) -> String {
+    switch conversationType {
+    case ConversationType.video.rawValue?: return "video.fill"
+    case ConversationType.audio.rawValue?: return "mic.fill"
+    default: return "bubble.left.and.bubble.right.fill"
+    }
   }
 
   /// Built from the prompt as it stands, like `peerUpgradeActions`: the dialog
@@ -1915,6 +2051,8 @@ struct ChatSessionView: View {
         conditionLine(icon: "exclamationmark.triangle.fill", text: sessionTypeNotice, color: theme.danger)
       }
       .buttonStyle(.plain)
+    } else if hasMediaRequestNotice {
+      mediaRequestNotice
     } else if hasAudio, mediaPhase == .failed {
       audioFailedNoticeButton
     } else if hasAudio, mediaPhase == .connecting {
@@ -2032,8 +2170,8 @@ struct ChatSessionView: View {
           .accessibilitySelected(conversationType == ConversationType.video.rawValue)
           .accessibilityIdentifier("session_type_video")
         }
-        .disabled(isChangingSessionType)
-        .opacity(isChangingSessionType ? 0.5 : 1)
+        .disabled(isChangingSessionType || viewModel.outgoingMediaRequestType != nil)
+        .opacity(isChangingSessionType || viewModel.outgoingMediaRequestType != nil ? 0.5 : 1)
       }
       .padding(.horizontal, 16)
       .padding(.vertical, 10)
@@ -2050,6 +2188,11 @@ struct ChatSessionView: View {
   func requestConversationType(_ type: String) {
     guard type != conversationType, !isChangingSessionType else {
       isSessionTypePickerVisible = false
+      return
+    }
+    // A teacher turns nothing on without the student's leave.
+    if viewModel.needsStudentApproval(to: type, from: conversationType) {
+      askStudentForMedia(type)
       return
     }
     isChangingSessionType = true
@@ -2105,8 +2248,10 @@ struct ChatSessionView: View {
   }
 
   /// Moves this side's media to `type`: joins the room, turns the camera on or
-  /// off, or leaves the room for a text-only lesson.
-  func applyConversationType(_ type: String) async {
+  /// off, or leaves the room for a text-only lesson. `listenOnly` joins
+  /// without this side's own microphone and camera — a student who let only
+  /// the teacher turn them on.
+  func applyConversationType(_ type: String, listenOnly: Bool = false) async {
     guard let target = ConversationType(rawValue: type), type != conversationType else { return }
 
     if target.requiresMic, !(await viewModel.ensureMediaCredentials()) {
@@ -2118,7 +2263,7 @@ struct ChatSessionView: View {
 
     logger.info("[ChatSessionView] applying conversation type qid=\(viewModel.questionId) role=\(viewModel.role) from=\(conversationType) to=\(type)")
     conversationType = type
-    viewModel.resetMediaToggles()
+    viewModel.resetMediaToggles(listenOnly: listenOnly && target.requiresMic)
 
     guard target.requiresMic else {
       mediaPhase = .idle
@@ -2146,7 +2291,8 @@ struct ChatSessionView: View {
   }
 
   func retryMediaConnection() {
-    viewModel.connectMedia(enableVideo: hasVideo)
+    let listenOnly = viewModel.isListenOnly
+    viewModel.connectMedia(enableVideo: hasVideo && !listenOnly, publishMicrophone: !listenOnly)
     mediaPhase = .connecting
   }
 

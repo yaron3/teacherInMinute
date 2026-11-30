@@ -25,6 +25,19 @@ import SkipFirebaseAuth
 import SkipFirebaseCore
 #endif
 
+// MARK: - Project
+
+/// The Firebase project this build talks to, as its config file names it.
+enum FirebaseProject {
+  static let stagingID = "teacher-in-a-moment-staging"
+
+  /// True for a build pointed at staging (a Debug build, or
+  /// `TIM_FIREBASE_ENV=Staging`) — see STAGING.md.
+  static var isStaging: Bool {
+    FirebaseApp.app()?.options.projectID == stagingID
+  }
+}
+
 // MARK: - Errors
 
 /// The machine-readable half of a callable's error, from `error.details`.

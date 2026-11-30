@@ -451,8 +451,8 @@ struct SessionMediaControl: View {
   /// "Media:" and the medium's name.
   let label: String
   let value: String
-  /// Buttons of the pill, top to bottom. Empty for a text lesson, which has
-  /// only the picker to open.
+  /// Buttons of the pill, top to bottom. With none, the button opens the
+  /// picker instead.
   let actions: [SessionMediaAction]
   @Binding var isExpanded: Bool
   /// Opens the picker that switches the lesson between text, audio and video.

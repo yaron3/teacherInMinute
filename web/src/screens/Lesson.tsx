@@ -164,6 +164,21 @@ function LiveLesson({ vm }: { vm: LessonModel }) {
         </button>
       </header>
 
+      {vm.requestOutcome ? (
+        <div className="session-banner" role="status">
+          <span>{t.mediaRequestOutcome(vm.requestOutcome.answer, vm.requestOutcome.medium === "video")}</span>
+          <button className="link" onClick={vm.dismissRequestOutcome}>
+            {t.ok}
+          </button>
+        </div>
+      ) : vm.outgoingRequest ? (
+        <div className="session-banner" role="status">
+          <span>{t.mediaRequestPending(vm.outgoingRequest === "video")}</span>
+          <button className="link" onClick={vm.cancelMediaRequest}>
+            {t.mediaRequestCancel}
+          </button>
+        </div>
+      ) : null}
       {(notice || (vm.peerMedia.pending && vm.medium !== "text")) && (
         <div className="session-banner" role="status">
           <span>{notice ?? (vm.isTeacher ? t.studentOnChat : t.teacherOnChat)}</span>
@@ -325,7 +340,7 @@ function LiveLesson({ vm }: { vm: LessonModel }) {
             aria-haspopup="menu"
             aria-expanded={mediaMenu}
             aria-label={t.changeMedia}
-            disabled={vm.switching}
+            disabled={vm.switching || vm.outgoingRequest !== null}
           >
             ⋮
           </button>
@@ -394,6 +409,19 @@ function LiveLesson({ vm }: { vm: LessonModel }) {
           </button>
           <button className="primary" onClick={vm.acceptPeerOffer}>
             {t.join}
+          </button>
+        </Dialog>
+      )}
+      {vm.incomingRequest && (
+        <Dialog title={t.mediaRequestTitle(vm.incomingRequest === "video")} body={t.mediaRequestBody(vm.incomingRequest === "video")}>
+          <button className="secondary" onClick={() => void vm.answerMediaRequest("decline")}>
+            {t.mediaRequestDecline}
+          </button>
+          <button className="secondary" onClick={() => void vm.answerMediaRequest("teacherOnly")}>
+            {t.mediaRequestTeacherOnly(vm.incomingRequest === "video")}
+          </button>
+          <button className="primary" onClick={() => void vm.answerMediaRequest("full")}>
+            {t.mediaRequestFull(vm.incomingRequest === "video")}
           </button>
         </Dialog>
       )}
