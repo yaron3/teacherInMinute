@@ -61,8 +61,8 @@ into a Kotlin Gradle project for Android using the skipstone plugin.
 
 Besides Debug (a debug build on the staging project) and Release (production),
 there is a **Staging** build: release-style (optimised, signed) and talking to
-the staging Firebase project, so testers get it from TestFlight and Google
-Play's internal track.
+the staging Firebase project. Testers get it through Firebase App Distribution
+in the staging project.
 
 | | iOS | Android |
 | --- | --- | --- |
@@ -74,9 +74,24 @@ under them), so a staging build replaces an installed production one, and the
 build number and version code are shared with production builds.
 
 ```sh
-scripts/release-staging.sh [both|student|teacher]   # Play internal + TestFlight
-TIM_BUILD=staging scripts/archive-ios.sh            # iOS only
-TIM_BUILD=staging scripts/bundle-android.sh         # Android only
+FIREBASE_GROUPS=testers scripts/release-staging.sh [both|student|teacher]
+PLATFORMS=android scripts/release-staging.sh        # Android only (or ios)
+```
+
+`release-staging.sh` builds Android APKs and iOS ad hoc `.ipa` files and
+uploads them to App Distribution, sending them to `FIREBASE_GROUPS` (group
+aliases) and `FIREBASE_TESTERS` (emails); with neither, they wait in the
+console. It moves no build number. An ad hoc iOS build installs only on a
+device registered in the Apple developer account, and Android will not install
+it over the Play Store's copy (another signing key), so testers uninstall that
+first. App Distribution must be switched on in the staging project once
+(Firebase console → App Distribution → Get started).
+
+The same builds can still go to TestFlight and Play's internal track:
+
+```sh
+TIM_BUILD=staging scripts/archive-ios.sh            # TestFlight
+TIM_BUILD=staging scripts/bundle-android.sh         # Play internal track
 ```
 
 ### Google Play signing
