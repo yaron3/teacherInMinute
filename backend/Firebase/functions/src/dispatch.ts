@@ -30,6 +30,7 @@ import {
 } from "./types";
 import { readRcBoolean } from "./remoteConfig";
 import { deferredInEmulator } from "./emulatorSchedule";
+import { readDemoUserUids } from "./demoUsers";
 
 const db = admin.database();
 const firestore = admin.firestore();
@@ -149,6 +150,35 @@ async function onlineTeachers(): Promise<Record<string, TeacherRecord>> {
   return (snap.val() as Record<string, TeacherRecord>) ?? {};
 }
 
+/** The part of the online roster `question` may go to.
+ *
+ *  A demo student's question (`askedByDemoUser`, see ./demoUsers) goes to demo
+ *  teachers only, so a screenshot or test session can never page — or bill — a
+ *  real teacher. Everything that decides who gets a question works from this
+ *  roster: the ranking, and whether the subject narrows it (subjectNarrows),
+ *  so the "too few teach this subject, ask everyone" broadening reaches only
+ *  further demo teachers. With no demo teacher online the question invites
+ *  nobody, waits for one to come online (onTeacherStatusChange), and otherwise
+ *  ends unanswered when its search runs out.
+ *
+ *  Fails closed: if the demo accounts cannot be read, the roster is empty
+ *  rather than everyone. Any other question gets `teachers` unchanged, with no
+ *  extra read — demo teachers stay in every real student's roster. */
+async function rosterFor(
+  question: Pick<QuestionDoc, "askedByDemoUser">,
+  teachers: Record<string, TeacherRecord>
+): Promise<Record<string, TeacherRecord>> {
+  if (!question.askedByDemoUser) return teachers;
+  let demoUids: Set<string>;
+  try {
+    demoUids = await readDemoUserUids();
+  } catch (err) {
+    logger.error(`[dispatch] could not read demo users; inviting nobody to a demo student's question`, err);
+    return {};
+  }
+  return Object.fromEntries(Object.entries(teachers).filter(([uid]) => demoUids.has(uid)));
+}
+
 /** Who a question must not reach: `invited` (already invited, or being
  *  replaced) and every teacher its student has blocked. */
 export function dispatchExclusions(
@@ -210,13 +240,13 @@ async function sendWave(
   wave: number,
   alreadyInvited: Set<string>
 ): Promise<string[]> {
-  const teachers = await onlineTeachers();
+  const teachers = await rosterFor(questionData, await onlineTeachers());
   const exclude = dispatchExclusions(questionData, alreadyInvited);
   const ranked = rankTeachers(teachers, questionData.topic, exclude);
   const batch = questionData.sendToAll ? ranked : selectWaveBatch(ranked, teachers, wave);
 
   logger.info(
-    `[dispatch] sendWave prepared qid=${qid} wave=${wave} onlinePool=${Object.keys(teachers).length} excluded=${exclude.size} eligible=${ranked.length} selected=${batch.length}`
+    `[dispatch] sendWave prepared qid=${qid} wave=${wave}${questionData.askedByDemoUser ? " demoOnly" : ""} onlinePool=${Object.keys(teachers).length} excluded=${exclude.size} eligible=${ranked.length} selected=${batch.length}`
   );
 
   if (batch.length === 0) return [];
@@ -324,7 +354,10 @@ export async function enqueueQuestionWatchdog(
  *
  *  `teachers` is the online roster, with this teacher in it: whether the
  *  question's subject narrows who may have it is decided on all of them (see
- *  subjectNarrows).
+ *  subjectNarrows) — on the demo teachers among them alone for a demo
+ *  student's question, which no other teacher may have (see rosterFor).
+ *  Every backfill and refill goes through here, so this is where that holds
+ *  for them.
  *
  *  `targetWave` defaults to the wave the question is on now. A replacement for a
  *  withdrawn invite passes the withdrawn invite's own wave instead, so the slot
@@ -357,7 +390,12 @@ async function tryInviteTeacherForQuestionWave(
       return { invited: false, reason: `invalid-wave-${wave ?? 0}` };
     }
 
-    const narrow = subjectNarrows(teachers, question.topic);
+    const roster = await rosterFor(question, teachers);
+    if (!roster[teacherUid]) {
+      return { invited: false, reason: "demo-student-real-teacher" };
+    }
+
+    const narrow = subjectNarrows(roster, question.topic);
     if (narrow && !teachesTopic(teacher, question.topic)) {
       return { invited: false, reason: "topic-mismatch" };
     }
@@ -534,7 +572,7 @@ export async function backfillPendingQuestionsForTeacher(teacherUid: string): Pr
 async function withdrawPendingInvite(
   teacherUid: string,
   qid: string
-): Promise<{ wave: number; topic: string; alreadyInvited: string[] } | null> {
+): Promise<{ wave: number; topic: string; alreadyInvited: string[]; askedByDemoUser?: boolean } | null> {
   const qRef = firestore.collection("questions").doc(qid);
   const inviteRef = qRef.collection("invites").doc(teacherUid);
 
@@ -551,6 +589,7 @@ async function withdrawPendingInvite(
       wave: invite.wave,
       topic: question.topic,
       alreadyInvited: question.alreadyInvited ?? [],
+      ...(question.askedByDemoUser ? { askedByDemoUser: true } : {}),
     };
   });
 }
@@ -577,7 +616,7 @@ export async function withdrawTeacherFromOtherQuestions(
       await db.ref(`teacherInvites/${teacherUid}/${qid}`).remove();
       if (!withdrawn) return;
 
-      const teachers = await onlineTeachers();
+      const teachers = await rosterFor(withdrawn, await onlineTeachers());
       const exclude = new Set([...withdrawn.alreadyInvited, teacherUid]);
       const ranked = rankTeachers(teachers, withdrawn.topic, exclude);
 
@@ -621,15 +660,22 @@ export async function applyQuestionDetails(
   details: QuestionDetails
 ): Promise<{ withdrawn: string[]; refilled: string[] }> {
   const qRef = firestore.collection("questions").doc(qid);
-  const pendingSnap = await qRef.collection("invites").where("response", "==", "pending").get();
+  const [pendingSnap, questionSnap] = await Promise.all([
+    qRef.collection("invites").where("response", "==", "pending").get(),
+    qRef.get(),
+  ]);
   const pending = pendingSnap.docs.map((doc) => doc.data() as DispatchInviteDoc);
+  const question = (questionSnap.data() ?? {}) as Pick<QuestionDoc, "askedByDemoUser">;
 
   // The teachers the question no longer fits: those who do not teach its
   // new subject, while enough others do.
   let dropped: DispatchInviteDoc[] = [];
   const topic = details.topic;
   if (topic !== undefined && pending.length > 0) {
-    if (subjectNarrows(await onlineTeachers(), topic)) {
+    // Decided on the teachers who may have the question at all: real teachers
+    // teaching the subject must not take it away from a demo student's demo
+    // teacher, since no real teacher could take their place.
+    if (subjectNarrows(await rosterFor(question, await onlineTeachers()), topic)) {
       const records = await Promise.all(
         pending.map((invite) => db.ref(`teachers/${invite.teacherUid}`).once("value"))
       );
@@ -683,7 +729,7 @@ export async function applyQuestionDetails(
     if (!taken) continue;
     withdrawn.push(invite.teacherUid);
 
-    const teachers = await onlineTeachers();
+    const teachers = await rosterFor(taken, await onlineTeachers());
     const exclude = new Set([...taken.alreadyInvited, invite.teacherUid]);
     const ranked = rankTeachers(teachers, taken.topic, exclude);
     for (const { uid } of ranked) {

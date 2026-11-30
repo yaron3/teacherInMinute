@@ -242,6 +242,12 @@ export interface QuestionDoc {
   demoTeacherUid?: string;
   /** Simulated without the local AI service — replies come from Remote Config. */
   demoFallback?: boolean;
+  /** Asked by a student marked as a demo user (`users/{uid}.isDemoUser`, see
+   *  ./demoUsers), stamped by createQuestion. Dispatch invites only demo
+   *  teachers to it, so a demo question never pages or bills a real teacher.
+   *  Unrelated to `isDemo`, which marks a question the demo-student service
+   *  simulated. */
+  askedByDemoUser?: boolean;
 }
 
 // ─── Firestore — questions/{qid}/invites/{tid} ───────────────────────────────

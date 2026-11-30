@@ -34,6 +34,7 @@ import { enqueueAbandonedLessonCheck } from "./lessons";
 import { markTeacherBusy, releaseTeacherBusy } from "./busy";
 import { ANY_TOPIC, isTeacherBusy, wantsPush } from "./scoring";
 import { blockedTeacherUids } from "./moderation";
+import { DEMO_USER_FIELD, includesDemoUser } from "./demoUsers";
 
 const db = admin.database();
 const firestore = admin.firestore();
@@ -266,6 +267,9 @@ export const createQuestion = onCall(HOT_PATH, async (req) => {
     // use_wave_question is flipped while it is searching.
     ...(useWaves ? {} : { sendToAll: true }),
     ...(blockedTeachers.length > 0 ? { blockedTeachers } : {}),
+    // A demo student's questions go to demo teachers only (see rosterFor in
+    // ./dispatch). Stamped once, from the user document already read above.
+    ...(studentData[DEMO_USER_FIELD] === true ? { askedByDemoUser: true } : {}),
   };
 
   const liveQuestion: Record<string, unknown> = {
@@ -543,6 +547,18 @@ export const acceptInvite = onCall(HOT_PATH, async (req) => {
 
     // Invited before the student blocked them is still blocked.
     if ((q.blockedTeachers ?? []).includes(teacherUid)) {
+      throw new HttpsError("failed-precondition", "Invite is no longer pending", {
+        reason: QUESTION_UNAVAILABLE,
+      });
+    }
+
+    // A demo student's question is for demo teachers only. Dispatch never
+    // invites anyone else (see rosterFor in ./dispatch); this is the backstop
+    // at the point a lesson, and its bill, would start.
+    if (q.askedByDemoUser && !(await includesDemoUser([teacherUid]))) {
+      logger.error(
+        `[questions] acceptInvite refused qid=${questionId} teacher=${teacherUid} reason=demo-question-real-teacher`
+      );
       throw new HttpsError("failed-precondition", "Invite is no longer pending", {
         reason: QUESTION_UNAVAILABLE,
       });

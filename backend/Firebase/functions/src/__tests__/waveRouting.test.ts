@@ -12,6 +12,7 @@
 
 import {
   clock,
+  FakeTimestamp,
   fakeFirestore,
   fakeRtdb,
   fakeTasks,
@@ -95,6 +96,7 @@ jest.mock("../lessons", () => ({
 }));
 
 import {
+  applyQuestionDetails,
   backfillPendingQuestionsForTeacher,
   evaluateWave,
   onTeacherStatusChange,
@@ -892,5 +894,185 @@ describe("Show my profile image turned off", () => {
     await accept(anna, qid);
 
     expect(question(qid).teacherImageURL).toBe("https://img/anna.jpg");
+  });
+});
+
+// ─── Demo accounts ───────────────────────────────────────────────────────────
+// A demo student's question goes to demo teachers only — in every wave, in
+// every backfill and refill, and whatever the subject — so a screenshot or
+// test session never pages or bills a real teacher. Demo teachers still get
+// real students' questions like anyone else. See rosterFor in ../dispatch.
+
+describe("a question from a demo student", () => {
+  /** Mid-ranked on purpose: with the real ranking, neither would make wave 1. */
+  const DEMO_TEACHERS = [RANKED[4], RANKED[8]];
+  const REAL_TEACHERS = RANKED.filter((uid) => !DEMO_TEACHERS.includes(uid));
+  const DEMO_STUDENT = "student-maya";
+
+  function markDemo(uid: string): void {
+    fakeFirestore.write(`users/${uid}`, { isDemoUser: true }, "set-merge");
+  }
+
+  beforeEach(() => {
+    DEMO_TEACHERS.forEach(markDemo);
+    markDemo(DEMO_STUDENT);
+  });
+
+  test("is stamped as a demo student's question; a real student's is not", async () => {
+    const demoQid = await ask(DEMO_STUDENT);
+    const realQid = await ask("student-noam");
+
+    expect(question(demoQid).askedByDemoUser).toBe(true);
+    expect(question(realQid).askedByDemoUser).toBeUndefined();
+  });
+
+  test("reaches only demo teachers, in every wave", async () => {
+    const qid = await ask(DEMO_STUDENT);
+
+    expect(pendingInWave(qid, 1)).toEqual(DEMO_TEACHERS);
+    await advanceTo(30);
+
+    expect(Object.keys(invitesFor(qid)).sort(byRank)).toEqual(DEMO_TEACHERS);
+    expect(dashboardsShowing(qid)).toEqual(DEMO_TEACHERS);
+    expect((question(qid).alreadyInvited as string[]).sort(byRank)).toEqual(DEMO_TEACHERS);
+  });
+
+  test("in a subject too few teachers teach to narrow it, still reaches only demo teachers", async () => {
+    // One teacher teaches geometry, so the subject does not narrow the
+    // question (subjectNarrows) and a real student's would go to everyone.
+    fakeRtdb.write(`teachers/${RANKED[6]}/subjects`, ["algebra", "geometry"]);
+
+    const qid = await ask(DEMO_STUDENT, "geometry");
+    await advanceTo(30);
+
+    expect(dashboardsShowing(qid)).toEqual(DEMO_TEACHERS);
+  });
+
+  test("with use_wave_question off, still reaches only demo teachers", async () => {
+    (readRcBoolean as jest.Mock).mockImplementation(async (key: string) =>
+      key === "use_wave_question" ? false : undefined
+    );
+    try {
+      const qid = await ask(DEMO_STUDENT);
+
+      expect(question(qid).sendToAll).toBe(true);
+      expect(dashboardsShowing(qid)).toEqual(DEMO_TEACHERS);
+    } finally {
+      (readRcBoolean as jest.Mock).mockImplementation(async () => undefined);
+    }
+  });
+
+  test("a real student's question still reaches demo teachers, in the usual order", async () => {
+    const qid = await ask("student-noam");
+
+    expect(pendingInWave(qid, 1)).toEqual(RANKED.slice(0, 3));
+    await advanceTo(30);
+    expect(dashboardsShowing(qid)).toEqual(RANKED);
+  });
+
+  test("a demo teacher can take a real student's question", async () => {
+    const qid = await ask("student-noam");
+    await advanceTo(12);
+
+    await accept(DEMO_TEACHERS[0], qid);
+
+    expect(question(qid)).toMatchObject({ status: "accepted", acceptedByTeacher: DEMO_TEACHERS[0] });
+  });
+
+  describe("with no demo teacher online", () => {
+    beforeEach(() => {
+      for (const uid of DEMO_TEACHERS) fakeRtdb.write(`teachers/${uid}/status`, "offline");
+    });
+
+    test("pages no real teacher, and ends unanswered when the search runs out", async () => {
+      const qid = await ask(DEMO_STUDENT);
+
+      await advanceTo(30);
+      expect(invitesFor(qid)).toEqual({});
+      expect(dashboardsShowing(qid)).toEqual([]);
+      expect(question(qid).status).toBe("searching");
+
+      await advanceTo(91);
+      expect(question(qid).status).toBe("unanswered");
+      expect(invitesFor(qid)).toEqual({});
+    });
+
+    test("a real teacher coming online is not sent it", async () => {
+      const qid = await ask(DEMO_STUDENT);
+      fakeRtdb.write(`teachers/teacher-kim`, {
+        status: "offline",
+        subjects: ["algebra"],
+        displayName: "teacher-kim",
+      });
+
+      await statusWritten("teacher-kim", "offline", "online");
+
+      expect(invitesFor(qid)).toEqual({});
+      expect(fakeRtdb.read(`teacherInvites/teacher-kim/${qid}`)).toBeUndefined();
+    });
+
+    test("a demo teacher coming online is sent it", async () => {
+      const qid = await ask(DEMO_STUDENT);
+      const [demo] = DEMO_TEACHERS;
+      fakeRtdb.write(`teachers/${demo}/status`, "online");
+
+      await statusWritten(demo, "offline", "online");
+
+      expect(Object.keys(invitesFor(qid))).toEqual([demo]);
+      expect(dashboardsShowing(qid)).toEqual([demo]);
+    });
+  });
+
+  test("a slot a demo teacher leaves by taking another question is not refilled by a real teacher", async () => {
+    markDemo("student-noam");
+    const [q1, q2] = await Promise.all([ask(DEMO_STUDENT), ask("student-noam")]);
+    expect(dashboardsShowing(q2)).toEqual(DEMO_TEACHERS);
+
+    await accept(DEMO_TEACHERS[0], q1);
+
+    expect(invitesFor(q2)[DEMO_TEACHERS[0]].response).toBe("withdrawn");
+    expect(dashboardsShowing(q2)).toEqual([DEMO_TEACHERS[1]]);
+    for (const uid of REAL_TEACHERS) expect(invitesFor(q2)[uid]).toBeUndefined();
+  });
+
+  test("a new subject real teachers teach does not take it from its demo teacher", async () => {
+    // Three real teachers teach geometry, so on the whole roster the subject
+    // would narrow the question and drop both demo teachers, who do not.
+    for (const uid of REAL_TEACHERS.slice(0, 3)) {
+      fakeRtdb.write(`teachers/${uid}/subjects`, ["algebra", "geometry"]);
+    }
+    const qid = await ask(DEMO_STUDENT);
+
+    fakeFirestore.write(`questions/${qid}`, { topic: "geometry" }, true);
+    const { withdrawn, refilled } = await applyQuestionDetails(qid, { topic: "geometry" });
+
+    expect(withdrawn).toEqual([]);
+    expect(refilled).toEqual([]);
+    expect(dashboardsShowing(qid)).toEqual(DEMO_TEACHERS);
+  });
+
+  test("a real teacher holding an invite to it anyway cannot accept it", async () => {
+    // Dispatch never writes this invite; acceptInvite is the backstop.
+    const qid = await ask(DEMO_STUDENT);
+    const [anna] = REAL_TEACHERS;
+    fakeFirestore.write(
+      `questions/${qid}/invites/${anna}`,
+      {
+        teacherUid: anna,
+        questionId: qid,
+        sentAt: FakeTimestamp.fromMillis(clock.nowMs),
+        expiresAt: FakeTimestamp.fromMillis(clock.nowMs + 60_000),
+        response: "pending",
+        wave: 1,
+        conversationType: "text",
+      },
+      false
+    );
+
+    await expect(accept(anna, qid)).rejects.toMatchObject({ code: "failed-precondition" });
+    expect(question(qid).status).toBe("searching");
+
+    await accept(DEMO_TEACHERS[0], qid);
+    expect(question(qid)).toMatchObject({ status: "accepted", acceptedByTeacher: DEMO_TEACHERS[0] });
   });
 });
