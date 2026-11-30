@@ -451,8 +451,8 @@ struct SessionMediaControl: View {
   /// "Media:" and the medium's name.
   let label: String
   let value: String
-  /// Buttons of the pill, top to bottom. Empty for a text lesson, which has
-  /// only the picker to open.
+  /// Buttons of the pill, top to bottom. With none, the button opens the
+  /// picker instead.
   let actions: [SessionMediaAction]
   @Binding var isExpanded: Bool
   /// Opens the picker that switches the lesson between text, audio and video.
@@ -653,6 +653,20 @@ struct SessionMessageComposer: View {
         .font(.system(size: 14))
         .foregroundStyle(theme.onDarkFill)
         .lineLimit(1)
+        // The keyboard's action key sends, and the keyboard stays: it goes
+        // away only when the user puts it away. Every IME action clears focus
+        // on Android (SkipUI's KeyboardActions) and Return resigns on iOS, so
+        // focus is taken back — on the next turn, because a hardware Enter on
+        // Android clears focus only after this runs. Without it every message
+        // sent from the keyboard cost a hide, a tap on the field and a show.
+        .submitLabel(.send)
+        .onSubmit {
+          trackTap("session_message_submit")
+          send()
+          Task { @MainActor in
+            isFocused.wrappedValue = true
+          }
+        }
         .accessibilityIdentifier("chat_message_field")
 
       Button {

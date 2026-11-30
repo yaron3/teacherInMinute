@@ -62,6 +62,24 @@ final class MathEquationViewModel {
         }
     }
 
+    /// What a key on the math keyboard does to the formula.
+    func apply(_ action: MathKeyboardAction) {
+        switch action {
+        case .insert(let token):
+            insertToken(token)
+        case .delete:
+            deleteBackward()
+        case .clear:
+            clear()
+        case .moveLeft:
+            moveCursorLeft()
+        case .moveRight:
+            moveCursorRight()
+        case .fraction:
+            wrapPreviousAsNumerator()
+        }
+    }
+
     func deleteBackward() {
         let pos = clampedCursor()
         guard pos > 0 else { return }

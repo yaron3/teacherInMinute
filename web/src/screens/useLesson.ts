@@ -18,8 +18,10 @@ import {
   setMediaState,
   startLesson,
   updateViewport,
+  writeMediaRequest,
   watchBoard,
   watchBoardPermission,
+  watchMediaRequest,
   watchMessages,
   watchQuestion,
   watchPeerGone,
@@ -33,6 +35,7 @@ import {
   type BoardViewport,
   type ChatMessage,
   type LiveQuestion,
+  type MediaRequest,
   type PeerMedia,
   type Role,
 } from "../services/lesson";
@@ -52,6 +55,18 @@ export interface LessonInput {
 
 /** Why the lesson's media is not what was picked, as the screen explains it. */
 export type MediaNotice = "connectFailed" | "cameraFailed" | "permissionDenied" | null;
+
+/** The student's three answers to the teacher's ask for sound or video. */
+export type MediaAnswer = "full" | "teacherOnly" | "decline";
+
+/** What the teacher is told once the student has answered. */
+export interface MediaRequestOutcome {
+  answer: MediaAnswer;
+  medium: "audio" | "video";
+}
+
+/** How long the teacher's line about the student's answer stays up. */
+const MEDIA_OUTCOME_MS = 8000;
 
 /** Where the student's credit stands (MinutesHoldState on the apps). */
 export type MinutesState = "none" | "warning" | "held";
@@ -92,6 +107,16 @@ export function useLesson(input: LessonInput, onFinished: () => void) {
   const [remoteTracks, setRemoteTracks] = useState<RemoteTrack[]>([]);
   const [room, setRoom] = useState<Room | null>(null);
   const [cameraVersion, setCameraVersion] = useState(0);
+  /** Joined only to listen: this side's microphone and camera are not
+   *  published until the user turns them on. */
+  const [listenOnly, setListenOnlyState] = useState(false);
+
+  // Asking for sound or video (LessonMediaRequest).
+  /** Teacher: the ask out, while the student has not answered. */
+  const [outgoingRequest, setOutgoingRequestState] = useState<MediaRequest | null>(null);
+  const [requestOutcome, setRequestOutcome] = useState<MediaRequestOutcome | null>(null);
+  /** Student: the teacher's ask, waiting for an answer. */
+  const [incomingRequest, setIncomingRequest] = useState<MediaRequest | null>(null);
 
   // Board.
   const [strokes, setStrokes] = useState<BoardStroke[]>([]);
@@ -117,6 +142,20 @@ export function useLesson(input: LessonInput, onFinished: () => void) {
   const lastGrantedId = useRef<string | null>(null);
   const permissionRead = useRef(false);
   const answeredRequests = useRef(new Set<string>());
+  const outgoingRef = useRef<MediaRequest | null>(null);
+  const incomingRef = useRef<MediaRequest | null>(null);
+  const listenOnlyRef = useRef(false);
+  /** Asks this side has finished with, so a late reading does not raise one again. */
+  const handledMediaRequests = useRef(new Set<string>());
+
+  const setOutgoingRequest = (r: MediaRequest | null) => {
+    outgoingRef.current = r;
+    setOutgoingRequestState(r);
+  };
+  const setListenOnly = (v: boolean) => {
+    listenOnlyRef.current = v;
+    setListenOnlyState(v);
+  };
 
   const setMedium = (m: Medium) => {
     mediumRef.current = m;
@@ -141,7 +180,7 @@ export function useLesson(input: LessonInput, onFinished: () => void) {
   /** Moves this side's media to `target`: joins the room, turns the camera on
    *  or off, or leaves the room for a chat lesson (applyConversationType). */
   const applyMedium = useCallback(
-    async (target: Medium): Promise<boolean> => {
+    async (target: Medium, asListener = false): Promise<boolean> => {
       if (target === mediumRef.current && (target === "text" || roomRef.current)) return true;
       if (ending.current) return false;
       setSwitching(true);
@@ -151,18 +190,21 @@ export function useLesson(input: LessonInput, onFinished: () => void) {
           await roomRef.current?.disconnect();
           attachRoom(null);
           setRemoteTracks([]);
+          setListenOnly(false);
           setMedium("text");
           await setMediaPending(questionId, role, false).catch((e) => console.error("[lesson] mediaPending write failed", e));
           return true;
         }
-        const withVideo = target === "video";
+        // A listener sends nothing of its own.
+        const withVideo = target === "video" && !asListener;
         if (roomRef.current) {
+          await setMicrophone(roomRef.current, !asListener);
           await setCamera(roomRef.current, withVideo);
         } else {
           let token = input.liveKitToken;
           if (!token) token = (await fetchMediaCredentials(questionId))?.token;
           if (!token) throw new Error("no LiveKit token");
-          const media = await connectMedia(token, withVideo, mediaHandlers);
+          const media = await connectMedia(token, withVideo, mediaHandlers, !asListener);
           if (ending.current) {
             await media.room.disconnect();
             return false;
@@ -171,12 +213,13 @@ export function useLesson(input: LessonInput, onFinished: () => void) {
           if (media.cameraFailed) setMediaNotice("cameraFailed");
         }
         setCameraVersion((v) => v + 1);
+        setListenOnly(asListener);
         setMedium(target);
-        // Both toggles start on after a switch, as resetMediaToggles does; the
-        // camera one only matters in video.
-        setMicOn(true);
-        setCameraOn(true);
-        void publishDevices(true, true);
+        // Both toggles start on after a switch, as resetMediaToggles does (off
+        // for a listener); the camera one only matters in video.
+        setMicOn(!asListener);
+        setCameraOn(!asListener);
+        void publishDevices(!asListener, !asListener);
         await setMediaPending(questionId, role, false).catch((e) => console.error("[lesson] mediaPending write failed", e));
         return true;
       } catch (e) {
@@ -232,11 +275,48 @@ export function useLesson(input: LessonInput, onFinished: () => void) {
     }
     if (shared === lastSeenShared.current || !started.current || ending.current) return;
     lastSeenShared.current = shared;
+    // The student switched up because this teacher asked them to.
+    if (isTeacher && shared === outgoingRef.current?.conversationType) {
+      setPeerOffer(null);
+      void applyMedium(asMedium(shared));
+      return;
+    }
     if (rank(shared) > rank(mediumRef.current)) {
       setPeerOffer(asMedium(shared));
     } else {
       setPeerOffer(null);
       void applyMedium(asMedium(shared));
+    }
+  };
+
+  const receiveMediaRequest = (r: MediaRequest | null) => {
+    if (!r) return;
+    if (isTeacher) {
+      const own = outgoingRef.current;
+      if (!own) {
+        // An ask this teacher left standing before reloading: still theirs.
+        if (r.status === "requested" && !handledMediaRequests.current.has(r.requestId)) setOutgoingRequest(r);
+        return;
+      }
+      if (r.requestId !== own.requestId || r.status === "requested" || r.status === "cancelled") return;
+      handledMediaRequests.current.add(r.requestId);
+      setOutgoingRequest(null);
+      const answer: MediaAnswer = r.status === "approvedFull" ? "full" : r.status === "approvedTeacherOnly" ? "teacherOnly" : "decline";
+      setRequestOutcome({ answer, medium: r.conversationType });
+      if (answer !== "decline" && !ending.current) {
+        // The student's switch of the medium is this side's own to follow.
+        lastSeenShared.current = r.conversationType;
+        void applyMedium(r.conversationType);
+      }
+      return;
+    }
+    if (r.status === "requested" && !handledMediaRequests.current.has(r.requestId)) {
+      incomingRef.current = r;
+      setIncomingRequest(r);
+    } else if (incomingRef.current?.requestId === r.requestId) {
+      // Taken back by the teacher.
+      incomingRef.current = null;
+      setIncomingRequest(null);
     }
   };
 
@@ -291,6 +371,7 @@ export function useLesson(input: LessonInput, onFinished: () => void) {
       watchBoard(questionId, setStrokes),
       watchPeerViewport(questionId, peer, setTeacherViewport),
       watchBoardPermission(questionId, receivePermission),
+      watchMediaRequest(questionId, receiveMediaRequest),
     ];
 
     (async () => {
@@ -349,6 +430,13 @@ export function useLesson(input: LessonInput, onFinished: () => void) {
     return () => clearInterval(timer);
   }, []);
 
+  // The teacher's line about the student's answer goes by itself.
+  useEffect(() => {
+    if (!requestOutcome) return;
+    const timer = setTimeout(() => setRequestOutcome((o) => (o === requestOutcome ? null : o)), MEDIA_OUTCOME_MS);
+    return () => clearTimeout(timer);
+  }, [requestOutcome]);
+
   // ─── Chat ──────────────────────────────────────────────────────────────────
 
   const send = useCallback(async () => {
@@ -370,11 +458,18 @@ export function useLesson(input: LessonInput, onFinished: () => void) {
   const chooseMedium = useCallback(
     async (target: Medium) => {
       if (target === mediumRef.current || switching || ending.current) return;
+      // A teacher turns nothing on without the student's leave.
+      if (isTeacher && rank(target) > rank(mediumRef.current)) {
+        await askStudentForMedia(target as "audio" | "video");
+        return;
+      }
       if (target !== "text" && !(await probeDevices(target === "video"))) {
         setMediaNotice("permissionDenied");
         return;
       }
       setPeerOffer(null);
+      // Dropping media takes back an ask still out for more.
+      if (outgoingRef.current) cancelMediaRequest();
       const previous = lastSeenShared.current;
       lastSeenShared.current = target;
       try {
@@ -387,7 +482,79 @@ export function useLesson(input: LessonInput, onFinished: () => void) {
       }
       await applyMedium(target);
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [questionId, switching, applyMedium],
+  );
+
+  /** Teacher: asks the student instead of switching. Their own devices come
+   *  first, so a student who says yes does not wait on the teacher's prompt. */
+  const askStudentForMedia = async (target: "audio" | "video") => {
+    if (outgoingRef.current) return;
+    if (!(await probeDevices(target === "video"))) {
+      setMediaNotice("permissionDenied");
+      return;
+    }
+    const request: MediaRequest = { status: "requested", requestId: crypto.randomUUID(), conversationType: target };
+    setOutgoingRequest(request);
+    setRequestOutcome(null);
+    try {
+      await writeMediaRequest(questionId, request);
+    } catch (e) {
+      console.error("[lesson] media request failed", e);
+      // Read afresh: the earlier check narrowed the ref, but it moves while awaiting.
+      const current = outgoingRef.current as MediaRequest | null;
+      if (current?.requestId === request.requestId) setOutgoingRequest(null);
+      setMediaNotice("connectFailed");
+    }
+  };
+
+  /** Teacher: takes back an ask that has not been answered. */
+  const cancelMediaRequest = () => {
+    const request = outgoingRef.current;
+    if (!request) return;
+    setOutgoingRequest(null);
+    handledMediaRequests.current.add(request.requestId);
+    if (ending.current) return;
+    void writeMediaRequest(questionId, { ...request, status: "cancelled" }).catch((e) =>
+      console.error("[lesson] media request cancel failed", e),
+    );
+  };
+
+  /** Student: answers the teacher. On a yes the medium is switched for both
+   *  sides before the answer goes out, then this side's media moves to it. */
+  const answerMediaRequest = useCallback(
+    async (answer: MediaAnswer) => {
+      const request = incomingRef.current;
+      if (!request) return;
+      incomingRef.current = null;
+      setIncomingRequest(null);
+      handledMediaRequests.current.add(request.requestId);
+      if (ending.current) return;
+      const target = request.conversationType;
+
+      let failed = false;
+      if (answer === "full" && !(await probeDevices(target === "video"))) {
+        setMediaNotice("permissionDenied");
+        failed = true;
+      }
+      if (!failed && answer !== "decline") {
+        setPeerOffer(null);
+        const previous = lastSeenShared.current;
+        lastSeenShared.current = target;
+        try {
+          await setConversationType(questionId, target);
+        } catch (e) {
+          console.error("[lesson] conversationType write failed", e);
+          lastSeenShared.current = previous;
+          setMediaNotice("connectFailed");
+          failed = true;
+        }
+      }
+      const status = failed || answer === "decline" ? "declined" : answer === "full" ? "approvedFull" : "approvedTeacherOnly";
+      await writeMediaRequest(questionId, { ...request, status }).catch((e) => console.error("[lesson] media answer failed", e));
+      if (status !== "declined") await applyMedium(target, answer === "teacherOnly");
+    },
+    [questionId, applyMedium],
   );
 
   const acceptPeerOffer = useCallback(async () => {
@@ -414,6 +581,11 @@ export function useLesson(input: LessonInput, onFinished: () => void) {
   const toggleMic = useCallback(async () => {
     if (!room) return;
     const next = !micOn;
+    // A listener has never been asked for the microphone.
+    if (next && listenOnlyRef.current && !(await probeDevices(false))) {
+      setMediaNotice("permissionDenied");
+      return;
+    }
     await setMicrophone(room, next);
     setMicOn(next);
     void publishDevices(next, cameraOn);
@@ -423,6 +595,10 @@ export function useLesson(input: LessonInput, onFinished: () => void) {
   const toggleCamera = useCallback(async () => {
     if (!room || mediumRef.current !== "video") return;
     const next = !cameraOn;
+    if (next && listenOnlyRef.current && !(await probeDevices(true, false))) {
+      setMediaNotice("permissionDenied");
+      return;
+    }
     await setCamera(room, next);
     setCameraOn(next);
     setCameraVersion((v) => v + 1);
@@ -547,6 +723,13 @@ export function useLesson(input: LessonInput, onFinished: () => void) {
     peerOffer,
     acceptPeerOffer,
     declinePeerOffer,
+    listenOnly,
+    outgoingRequest: outgoingRequest?.conversationType ?? null,
+    cancelMediaRequest,
+    requestOutcome,
+    dismissRequestOutcome: () => setRequestOutcome(null),
+    incomingRequest: incomingRequest?.conversationType ?? null,
+    answerMediaRequest,
     peerMedia,
     micOn,
     cameraOn,

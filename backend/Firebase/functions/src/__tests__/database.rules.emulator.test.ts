@@ -221,6 +221,21 @@ describe.each(SHAPES)("database rules (%s)", (_name, people) => {
     );
   });
 
+  it("lets the teacher ask for audio, and the student answer", async () => {
+    // LessonMediaRequest: the teacher asks under a request id, and the student
+    // answers under the same one.
+    const request = { requestId: "r1", conversationType: "audio", updatedAt: serverTimestamp() };
+    await assertSucceeds(
+      set(ref(db(TEACHER), `questions/${QID}/mediaRequest`), { ...request, status: "requested" })
+    );
+    await assertSucceeds(
+      set(ref(db(STUDENT), `questions/${QID}/mediaRequest`), { ...request, status: "approvedTeacherOnly" })
+    );
+    await assertFails(
+      set(ref(db(STRANGER), `questions/${QID}/mediaRequest`), { ...request, status: "declined" })
+    );
+  });
+
   it("lets the teacher accept the question", async () => {
     // markQuestionAccepted writes these three together.
     await assertSucceeds(set(ref(db(TEACHER), `questions/${QID}/status`), "accepted"));

@@ -15943,6 +15943,34 @@
       },
       "valueType": "STRING"
     },
+    "zoom_the_board": {
+      "defaultValue": {
+        "value": "Zoom in on the board"
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "הגדלת הלוח"
+        },
+        "HebrewApp": {
+          "value": "הגדלת הלוח"
+        }
+      },
+      "valueType": "STRING"
+    },
+    "zoom_out_the": {
+      "defaultValue": {
+        "value": "Zoom out of the board"
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "הקטנת הלוח"
+        },
+        "HebrewApp": {
+          "value": "הקטנת הלוח"
+        }
+      },
+      "valueType": "STRING"
+    },
     "see_the_other": {
       "defaultValue": {
         "value": "See the other side"
@@ -16268,6 +16296,244 @@
         },
         "HebrewApp": {
           "value": "אפשר לנסות לשלם באמצעות PayPal במקום."
+        }
+      },
+      "valueType": "STRING"
+    },
+    "media_request_title_audio": {
+      "defaultValue": {
+        "value": "Your teacher wants to turn on audio"
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "המורה מבקש/ת להפעיל שמע"
+        },
+        "HebrewApp": {
+          "value": "המורה מבקש/ת להפעיל שמע"
+        }
+      },
+      "valueType": "STRING"
+    },
+    "media_request_title_video": {
+      "defaultValue": {
+        "value": "Your teacher wants to turn on video"
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "המורה מבקש/ת להפעיל וידאו"
+        },
+        "HebrewApp": {
+          "value": "המורה מבקש/ת להפעיל וידאו"
+        }
+      },
+      "valueType": "STRING"
+    },
+    "media_request_message_audio": {
+      "defaultValue": {
+        "value": "You can both talk, or just listen to your teacher and reply in the chat."
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "אפשר לדבר שניכם, או רק להקשיב למורה ולענות בצ׳אט."
+        },
+        "HebrewApp": {
+          "value": "אפשר לדבר שניכם, או רק להקשיב למורה ולענות בצ׳אט."
+        }
+      },
+      "valueType": "STRING"
+    },
+    "media_request_message_video": {
+      "defaultValue": {
+        "value": "You can both be on camera, or just watch and listen to your teacher and reply in the chat."
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "אפשר ששניכם תופיעו במצלמה, או רק לצפות ולהקשיב למורה ולענות בצ׳אט."
+        },
+        "HebrewApp": {
+          "value": "אפשר ששניכם תופיעו במצלמה, או רק לצפות ולהקשיב למורה ולענות בצ׳אט."
+        }
+      },
+      "valueType": "STRING"
+    },
+    "media_request_full_audio": {
+      "defaultValue": {
+        "value": "Audio for both of us"
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "שמע לשנינו"
+        },
+        "HebrewApp": {
+          "value": "שמע לשנינו"
+        }
+      },
+      "valueType": "STRING"
+    },
+    "media_request_full_video": {
+      "defaultValue": {
+        "value": "Video for both of us"
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "וידאו לשנינו"
+        },
+        "HebrewApp": {
+          "value": "וידאו לשנינו"
+        }
+      },
+      "valueType": "STRING"
+    },
+    "media_request_teacher_only_audio": {
+      "defaultValue": {
+        "value": "Only my teacher's microphone"
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "רק המיקרופון של המורה"
+        },
+        "HebrewApp": {
+          "value": "רק המיקרופון של המורה"
+        }
+      },
+      "valueType": "STRING"
+    },
+    "media_request_teacher_only_video": {
+      "defaultValue": {
+        "value": "Only my teacher's camera and microphone"
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "רק המצלמה והמיקרופון של המורה"
+        },
+        "HebrewApp": {
+          "value": "רק המצלמה והמיקרופון של המורה"
+        }
+      },
+      "valueType": "STRING"
+    },
+    "media_request_decline": {
+      "defaultValue": {
+        "value": "No thanks"
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "לא, תודה"
+        },
+        "HebrewApp": {
+          "value": "לא, תודה"
+        }
+      },
+      "valueType": "STRING"
+    },
+    "media_request_pending_audio": {
+      "defaultValue": {
+        "value": "Asked the student to turn on audio — waiting for an answer. Tap to cancel."
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "ביקשת מהתלמיד/ה להפעיל שמע — ממתינים לתשובה. הקישו לביטול."
+        },
+        "HebrewApp": {
+          "value": "ביקשת מהתלמיד/ה להפעיל שמע — ממתינים לתשובה. הקישו לביטול."
+        }
+      },
+      "valueType": "STRING"
+    },
+    "media_request_pending_video": {
+      "defaultValue": {
+        "value": "Asked the student to turn on video — waiting for an answer. Tap to cancel."
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "ביקשת מהתלמיד/ה להפעיל וידאו — ממתינים לתשובה. הקישו לביטול."
+        },
+        "HebrewApp": {
+          "value": "ביקשת מהתלמיד/ה להפעיל וידאו — ממתינים לתשובה. הקישו לביטול."
+        }
+      },
+      "valueType": "STRING"
+    },
+    "media_request_outcome_full_audio": {
+      "defaultValue": {
+        "value": "The student turned on audio."
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "התלמיד/ה הפעיל/ה שמע."
+        },
+        "HebrewApp": {
+          "value": "התלמיד/ה הפעיל/ה שמע."
+        }
+      },
+      "valueType": "STRING"
+    },
+    "media_request_outcome_full_video": {
+      "defaultValue": {
+        "value": "The student turned on video."
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "התלמיד/ה הפעיל/ה וידאו."
+        },
+        "HebrewApp": {
+          "value": "התלמיד/ה הפעיל/ה וידאו."
+        }
+      },
+      "valueType": "STRING"
+    },
+    "media_request_outcome_teacher_only_audio": {
+      "defaultValue": {
+        "value": "The student will listen — only your microphone is on."
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "התלמיד/ה יקשיב/תקשיב — רק המיקרופון שלך פעיל."
+        },
+        "HebrewApp": {
+          "value": "התלמיד/ה יקשיב/תקשיב — רק המיקרופון שלך פעיל."
+        }
+      },
+      "valueType": "STRING"
+    },
+    "media_request_outcome_teacher_only_video": {
+      "defaultValue": {
+        "value": "The student will watch and listen — only your camera and microphone are on."
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "התלמיד/ה יצפה/תצפה ויקשיב/תקשיב — רק המצלמה והמיקרופון שלך פעילים."
+        },
+        "HebrewApp": {
+          "value": "התלמיד/ה יצפה/תצפה ויקשיב/תקשיב — רק המצלמה והמיקרופון שלך פעילים."
+        }
+      },
+      "valueType": "STRING"
+    },
+    "media_request_outcome_declined_audio": {
+      "defaultValue": {
+        "value": "The student declined audio."
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "התלמיד/ה לא אישר/ה שמע."
+        },
+        "HebrewApp": {
+          "value": "התלמיד/ה לא אישר/ה שמע."
+        }
+      },
+      "valueType": "STRING"
+    },
+    "media_request_outcome_declined_video": {
+      "defaultValue": {
+        "value": "The student declined video."
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "התלמיד/ה לא אישר/ה וידאו."
+        },
+        "HebrewApp": {
+          "value": "התלמיד/ה לא אישר/ה וידאו."
         }
       },
       "valueType": "STRING"

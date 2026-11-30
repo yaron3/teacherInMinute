@@ -129,6 +129,7 @@ final class ChatSessionService {
   private let boardViewportsRef: FirebaseDatabase.DatabaseReference
   private let chatPausedRef: FirebaseDatabase.DatabaseReference
   private let boardPermissionRef: FirebaseDatabase.DatabaseReference
+  private let mediaRequestRef: FirebaseDatabase.DatabaseReference
   private let mediaPendingRef: FirebaseDatabase.DatabaseReference
   private let mediaStateRef: FirebaseDatabase.DatabaseReference
   private let connectionSetupRef: FirebaseDatabase.DatabaseReference
@@ -146,6 +147,7 @@ final class ChatSessionService {
   private var boardViewportsHandle: DatabaseHandle?
   private var chatPausedHandle: DatabaseHandle?
   private var boardPermissionHandle: DatabaseHandle?
+  private var mediaRequestHandle: DatabaseHandle?
   private var mediaPendingHandle: DatabaseHandle?
   private var mediaStateHandle: DatabaseHandle?
   private var connectionSetupHandle: DatabaseHandle?
@@ -163,6 +165,7 @@ final class ChatSessionService {
     self.boardViewportsRef = questionRef.child("board/viewports")
     self.chatPausedRef = questionRef.child("chatPaused")
     self.boardPermissionRef = questionRef.child("boardPermission")
+    self.mediaRequestRef = questionRef.child("mediaRequest")
     self.mediaPendingRef = questionRef.child("mediaPending")
     self.mediaStateRef = questionRef.child("mediaState")
     self.connectionSetupRef = questionRef.child("connectionSetup")
@@ -335,6 +338,16 @@ final class ChatSessionService {
 #endif
   }
 
+  /// The teacher's ask to turn on sound or video, and the student's answer —
+  /// see `LessonMediaRequest`. Nil while nothing has been asked.
+  func startMediaRequestListening(onUpdate: @escaping (LessonMediaRequest?) -> Void) {
+#if !os(Android)
+    mediaRequestHandle = mediaRequestRef.observe(.value) { snapshot in
+      onUpdate((snapshot.value as? [String: Any]).flatMap(LessonMediaRequest.init(dictionary:)))
+    }
+#endif
+  }
+
   func startMediaPendingListening(onUpdate: @escaping ([String: Bool]) -> Void) {
 #if !os(Android)
     mediaPendingHandle = mediaPendingRef.observe(.value) { snapshot in
@@ -432,6 +445,10 @@ final class ChatSessionService {
     if let boardPermissionHandle {
       boardPermissionRef.removeObserver(withHandle: boardPermissionHandle)
       self.boardPermissionHandle = nil
+    }
+    if let mediaRequestHandle {
+      mediaRequestRef.removeObserver(withHandle: mediaRequestHandle)
+      self.mediaRequestHandle = nil
     }
     if let mediaPendingHandle {
       mediaPendingRef.removeObserver(withHandle: mediaPendingHandle)
@@ -662,6 +679,33 @@ final class ChatSessionService {
     ]
     try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
       boardPermissionRef.setValue(payload) { error, _ in
+        if let error { cont.resume(throwing: error); return }
+        cont.resume(returning: ())
+      }
+    }
+#endif
+  }
+
+  /// The teacher asks or takes it back; the student answers under the same id.
+  func setMediaRequest(_ request: LessonMediaRequest) async throws {
+#if os(Android)
+    try await Task.detached(priority: .userInitiated) {
+      try AndroidChatBridge.setMediaRequest(
+        questionId: self.questionId,
+        status: request.status.rawValue,
+        requestId: request.requestId,
+        conversationType: request.conversationType
+      )
+    }.value
+#else
+    let payload: [String: Any] = [
+      "status": request.status.rawValue,
+      "requestId": request.requestId,
+      "conversationType": request.conversationType,
+      "updatedAt": FirebaseDatabase.ServerValue.timestamp()
+    ]
+    try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+      mediaRequestRef.setValue(payload) { error, _ in
         if let error { cont.resume(throwing: error); return }
         cont.resume(returning: ())
       }
@@ -914,6 +958,17 @@ final class ChatSessionService {
       return nil
     }
     return BoardDrawPermission(dictionary: row)
+  }
+
+  func fetchMediaRequest() async throws -> LessonMediaRequest? {
+    let json = try await Task.detached(priority: .userInitiated) {
+      try AndroidChatBridge.fetchMediaRequest(questionId: self.questionId)
+    }.value
+    guard let data = json.data(using: .utf8),
+          let row = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+      return nil
+    }
+    return LessonMediaRequest(dictionary: row)
   }
 
   func fetchMediaPending() async throws -> [String: Bool] {
@@ -1309,6 +1364,35 @@ protocol ChatSessionViewModeling: AnyObject {
   /// Student: has read that the ask was declined.
   func acknowledgeBoardDrawDeclined()
 
+  // MARK: Asking for sound or video
+  //
+  // The teacher does not switch a lesson up to audio or video on their own:
+  // they ask, and the student answers — both of them, only the teacher, or
+  // not at all. See `LessonMediaRequest`.
+
+  /// Teacher: the medium asked for, while the student has not answered.
+  var outgoingMediaRequestType: String? { get }
+  /// Teacher: the student's answer, until the teacher has read it.
+  var mediaRequestOutcome: LessonMediaRequestOutcome? { get }
+  /// Student: the medium the teacher is asking for, while unanswered.
+  var incomingMediaRequestType: String? { get }
+  /// This side joined the room only to listen (and watch): its microphone
+  /// and camera are not published until the user turns them on.
+  var isListenOnly: Bool { get set }
+  /// Teacher: asks the student. Nil once asked, otherwise the sentence to show.
+  func sendMediaRequest(_ conversationType: String) async -> String?
+  /// Teacher: takes back an ask that has not been answered.
+  func cancelMediaRequest()
+  /// Student: answers. On an approval the lesson's medium is switched for
+  /// both sides before this returns. Nil on success, otherwise the sentence
+  /// to show.
+  func answerMediaRequest(_ answer: LessonMediaAnswer) async -> String?
+  /// Teacher: has read the student's answer.
+  func acknowledgeMediaRequestOutcome()
+  /// Asks for one capture permission on its own — a listener turning on just
+  /// their microphone, or just their camera. True once granted.
+  func requestCapturePermission(_ kind: CapturePermissionKind) async -> Bool
+
   // MARK: Presence
   //
   // The lesson ends with the first side to go — left, or lost its connection
@@ -1410,7 +1494,8 @@ protocol ChatSessionViewModeling: AnyObject {
   var mediaDidFallBackToAudioOnly: Bool { get }
   func mediaQuality() -> SessionMediaQuality
   /// Starts joining the lesson's room with the stored credentials.
-  func connectMedia(enableVideo: Bool)
+  /// `publishMicrophone` false joins to listen only.
+  func connectMedia(enableVideo: Bool, publishMicrophone: Bool)
   /// Waits for a connect in flight to settle; true once the room is joined.
   func waitUntilMediaConnected() async -> Bool
   func disconnectMedia() async
@@ -1445,6 +1530,24 @@ extension ChatSessionViewModeling {
   func answerBoardDrawRequest(approve: Bool) {}
   func acknowledgeBoardDrawDeclined() {}
 
+  func requestCapturePermission(_ kind: CapturePermissionKind) async -> Bool { true }
+
+  /// Joins with the microphone, as every side did before listening was a choice.
+  func connectMedia(enableVideo: Bool) {
+    connectMedia(enableVideo: enableVideo, publishMicrophone: true)
+  }
+
+  var isTeacherSide: Bool {
+    role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "teacher"
+  }
+
+  /// A switch to `conversationType` from `current` that the teacher must ask
+  /// the student for, rather than make: one that turns something on.
+  func needsStudentApproval(to conversationType: String, from current: String) -> Bool {
+    guard isTeacherSide, let target = ConversationType(rawValue: conversationType) else { return false }
+    return target.mediaRank > (ConversationType(rawValue: current)?.mediaRank ?? 0)
+  }
+
   var hasMediaCredentials: Bool { !liveKitRoom.isEmpty && !liveKitToken.isEmpty }
 
   /// This side's microphone and camera, as the other side is told them.
@@ -1453,6 +1556,17 @@ extension ChatSessionViewModeling {
   }
 
   func toggleMicrophone() {
+    // A listener has never published a microphone, nor perhaps been asked
+    // for one: the permission comes first, then the track.
+    if isListenOnly, isMicMuted {
+      Task {
+        guard await requestCapturePermission(.microphone) else { return }
+        isMicMuted = false
+        publishMediaState()
+        await setMicrophoneEnabled(true)
+      }
+      return
+    }
     isMicMuted.toggle()
     publishMediaState()
     let enabled = !isMicMuted
@@ -1461,6 +1575,15 @@ extension ChatSessionViewModeling {
 
   func toggleCamera() {
     isCameraPausedForChat = false
+    if isListenOnly, isCameraOff {
+      Task {
+        guard await requestCapturePermission(.camera) else { return }
+        isCameraOff = false
+        publishMediaState()
+        await setCameraEnabled(true)
+      }
+      return
+    }
     isCameraOff.toggle()
     publishMediaState()
     let enabled = !isCameraOff
@@ -1484,20 +1607,31 @@ extension ChatSessionViewModeling {
     Task { await setCameraEnabled(!paused) }
   }
 
-  /// A new medium starts with the microphone and camera on.
-  func resetMediaToggles() {
+  /// A new medium starts with the microphone and camera on — or, for a side
+  /// that joins only to listen, both off.
+  func resetMediaToggles(listenOnly: Bool = false) {
+    isListenOnly = listenOnly
     isCameraPausedForChat = false
-    isMicMuted = false
-    isCameraOff = false
+    isMicMuted = listenOnly
+    isCameraOff = listenOnly
     publishMediaState()
   }
 
-  /// A mic or camera turned off while the room was still connecting had
-  /// nothing to act on, so it is applied once the room is there.
+  /// A mic or camera changed while the room was still connecting had nothing
+  /// to act on, so it is applied once the room is there: turned off, or, for a
+  /// listener who joined without them, turned on.
   func applyMediaTogglesOnConnect() {
-    guard isMicMuted || isCameraOff else { return }
     let muteMic = isMicMuted
     let cameraOff = isCameraOff
+    if isListenOnly {
+      guard !muteMic || !cameraOff else { return }
+      Task {
+        if !muteMic { await setMicrophoneEnabled(true) }
+        if !cameraOff { await setCameraEnabled(true) }
+      }
+      return
+    }
+    guard muteMic || cameraOff else { return }
     Task {
       if muteMic { await setMicrophoneEnabled(false) }
       if cameraOff { await setCameraEnabled(false) }
@@ -1512,14 +1646,15 @@ extension ChatSessionViewModeling {
       await disconnectMedia()
       return
     }
+    let listenOnly = isListenOnly
     let phase = mediaConnectionPhase
     guard phase == .connecting || phase == .connected else {
-      connectMedia(enableVideo: target.requiresCamera)
+      connectMedia(enableVideo: target.requiresCamera && !listenOnly, publishMicrophone: !listenOnly)
       return
     }
     guard await waitUntilMediaConnected() else { return }
-    await setMicrophoneEnabled(true)
-    await setCameraEnabled(target.requiresCamera)
+    await setMicrophoneEnabled(!listenOnly)
+    await setCameraEnabled(target.requiresCamera && !listenOnly)
   }
 
   /// Makes sure there is a room to join, fetching credentials if the lesson
@@ -1539,6 +1674,11 @@ extension ChatSessionViewModeling {
     if let error = await prepareMedia(for: conversationType) {
       return error
     }
+    return await publishOwnConversationType(conversationType)
+  }
+
+  /// Switches the lesson for both sides as this side's own switch.
+  func publishOwnConversationType(_ conversationType: String) async -> String? {
     // Marked as seen before the write: the node echoes it straight back, and
     // that echo is this side's own switch, not one to follow.
     let previouslySeen = lastSeenSharedConversationType
@@ -1566,6 +1706,13 @@ extension ChatSessionViewModeling {
     guard canFollow, shared != lastSeenSharedConversationType else { return .none }
     lastSeenSharedConversationType = shared
     logger.info("[ChatSession] other side switched qid=\(self.questionId) role=\(self.role) from=\(current) to=\(shared)")
+
+    // The student switched up because this teacher asked them to: the answer
+    // is not read yet, or read but not yet acted on. Nothing is left to ask.
+    if shared == outgoingMediaRequestType
+        || (mediaRequestOutcome?.isApproved == true && mediaRequestOutcome?.conversationType == shared) {
+      return .apply(shared)
+    }
 
     // Back to the medium this side is already on still counts as a change: it
     // answers any question still open about the one before.
@@ -1670,6 +1817,13 @@ extension ChatSessionViewModeling {
   var dismissLabel: String { LocalizationSupport.localized("Dismiss") }
   var boardHintText: String { LocalizationSupport.localized("Use your finger to write or sketch.") }
   var seeOtherSideLabel: String { LocalizationSupport.localized("See the other side") }
+  var boardZoomInLabel: String { LocalizationSupport.localized("Zoom in on the board") }
+  var boardZoomOutLabel: String { LocalizationSupport.localized("Zoom out of the board") }
+  /// The board's zoom as "100%", "71%", "50%", "25%": a number, so it reads
+  /// the same in every language and needs no translation.
+  func boardZoomText(for zoom: Double) -> String {
+    "\(Int((zoom * 100).rounded()))%"
+  }
 
   // MARK: Drawing permission
 
@@ -1869,6 +2023,61 @@ extension ChatSessionViewModeling {
     }
   }
 
+  // MARK: Asking for sound or video — see `LessonMediaRequest`
+
+  /// The student's dialog: what the teacher is asking for.
+  func mediaRequestTitle(for conversationType: String) -> String {
+    conversationType == ConversationType.video.rawValue
+      ? LocalizationSupport.localized("Your teacher wants to turn on video")
+      : LocalizationSupport.localized("Your teacher wants to turn on audio")
+  }
+
+  func mediaRequestMessage(for conversationType: String) -> String {
+    conversationType == ConversationType.video.rawValue
+      ? LocalizationSupport.localized("You can both be on camera, or just watch and listen to your teacher and reply in the chat.")
+      : LocalizationSupport.localized("You can both talk, or just listen to your teacher and reply in the chat.")
+  }
+
+  func mediaRequestFullLabel(for conversationType: String) -> String {
+    conversationType == ConversationType.video.rawValue
+      ? LocalizationSupport.localized("Video for both of us")
+      : LocalizationSupport.localized("Audio for both of us")
+  }
+
+  func mediaRequestTeacherOnlyLabel(for conversationType: String) -> String {
+    conversationType == ConversationType.video.rawValue
+      ? LocalizationSupport.localized("Only my teacher's camera and microphone")
+      : LocalizationSupport.localized("Only my teacher's microphone")
+  }
+
+  var mediaRequestDeclineLabel: String { LocalizationSupport.localized("No thanks") }
+
+  /// The teacher's line while the student has not answered.
+  func mediaRequestPendingNotice(for conversationType: String) -> String {
+    conversationType == ConversationType.video.rawValue
+      ? LocalizationSupport.localized("Asked the student to turn on video — waiting for an answer. Tap to cancel.")
+      : LocalizationSupport.localized("Asked the student to turn on audio — waiting for an answer. Tap to cancel.")
+  }
+
+  /// The teacher's line once the student has answered.
+  func mediaRequestOutcomeNotice(for outcome: LessonMediaRequestOutcome) -> String {
+    let isVideo = outcome.conversationType == ConversationType.video.rawValue
+    switch outcome {
+    case .approvedFull:
+      return isVideo
+        ? LocalizationSupport.localized("The student turned on video.")
+        : LocalizationSupport.localized("The student turned on audio.")
+    case .approvedTeacherOnly:
+      return isVideo
+        ? LocalizationSupport.localized("The student will watch and listen — only your camera and microphone are on.")
+        : LocalizationSupport.localized("The student will listen — only your microphone is on.")
+    case .declined:
+      return isVideo
+        ? LocalizationSupport.localized("The student declined video.")
+        : LocalizationSupport.localized("The student declined audio.")
+    }
+  }
+
   // MARK: Connecting — the other side
 
   func peerSetupTitle(for prompt: PeerSetupPrompt) -> String {
@@ -1961,6 +2170,7 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
   var isMicMuted = false
   var isCameraOff = false
   var isCameraPausedForChat = false
+  var isListenOnly = false
   var participantName: String {
     if isTeacherRole {
 	  return nonEmpty(details?.studentName) ?? LocalizationSupport.localized("Student")
@@ -2077,6 +2287,20 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
   /// Teacher: asks already answered here, so a late reading of one does not
   /// raise it again.
   private var answeredBoardRequestIds: Set<String> = []
+
+  // Asking for sound or video — see the protocol and `LessonMediaRequest`.
+  /// The node as last read, so an unchanged reading is not acted on twice.
+  private var mediaRequest: LessonMediaRequest?
+  /// Teacher: the ask this side has out.
+  private var outgoingMediaRequest: LessonMediaRequest?
+  private(set) var mediaRequestOutcome: LessonMediaRequestOutcome?
+  /// Student: the ask waiting for this side's answer.
+  private var incomingMediaRequest: LessonMediaRequest?
+  /// Asks this side has finished with — answered, or for the teacher taken
+  /// back or answered — so a late reading of one does not raise it again.
+  private var handledMediaRequestIds: Set<String> = []
+  var outgoingMediaRequestType: String? { outgoingMediaRequest?.conversationType }
+  var incomingMediaRequestType: String? { incomingMediaRequest?.conversationType }
 
   /// What this side makes of the other one while the lesson runs — see
   /// `PeerPresenceTracker`.
@@ -2280,6 +2504,7 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
           let paused = try await service.fetchChatPaused()
           // Optional: a failed read leaves the last one standing.
           let boardPermission = await attempt({ try await service.fetchBoardPermission() })
+          let mediaRequest = await attempt({ try await service.fetchMediaRequest() })
           let mediaPending = try await service.fetchMediaPending()
           // Optional, like the presence reading: it only colours a badge.
           let mediaState = await attempt({ try await service.fetchMediaState() })
@@ -2290,6 +2515,9 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
           chatPausedStates = paused
           if let boardPermission {
             receiveBoardPermission(boardPermission)
+          }
+          if let mediaRequest {
+            receiveMediaRequest(mediaRequest)
           }
           mediaPendingStates = mediaPending
           onChatPausedUpdated?(paused)
@@ -2344,6 +2572,9 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
     }
     service.startBoardPermissionListening { [weak self] permission in
       self?.receiveBoardPermission(permission)
+    }
+    service.startMediaRequestListening { [weak self] request in
+      self?.receiveMediaRequest(request)
     }
     service.startMediaPendingListening { [weak self] states in
       self?.mediaPendingStates = states
@@ -2652,6 +2883,143 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
         boardDrawRequestState = .none
         isBoardDrawDeclined = true
       }
+    }
+  }
+
+  // MARK: Asking for sound or video
+
+  func sendMediaRequest(_ conversationType: String) async -> String? {
+    guard isTeacherRole, outgoingMediaRequest == nil, !hasReportedLessonEnd,
+          let type = ConversationType(rawValue: conversationType), type.requiresMic else { return nil }
+    // This side's own microphone and camera first: a student who says yes
+    // should not then wait on the teacher's permission prompt.
+    if let error = await prepareMedia(for: conversationType) {
+      return error
+    }
+    let request = LessonMediaRequest(status: .requested, requestId: UUID().uuidString, conversationType: conversationType)
+    outgoingMediaRequest = request
+    mediaRequestOutcome = nil
+    do {
+      try await service.setMediaRequest(request)
+      AnalyticsService.shared.logEvent(AnalyticsEvent.mediaRequestSent, parameters: [
+        "question_id": questionId,
+        "conversation_type": conversationType
+      ])
+      logger.info("[ChatSession] media requested qid=\(self.questionId) type=\(conversationType) id=\(request.requestId)")
+      return nil
+    } catch {
+      if outgoingMediaRequest?.requestId == request.requestId {
+        outgoingMediaRequest = nil
+      }
+      logger.error("[ChatSession] media request failed qid=\(self.questionId) type=\(conversationType): \(error.localizedDescription)")
+      return sessionTypeChangeFailedNotice
+    }
+  }
+
+  func cancelMediaRequest() {
+    guard var request = outgoingMediaRequest else { return }
+    outgoingMediaRequest = nil
+    handledMediaRequestIds.insert(request.requestId)
+    guard !hasReportedLessonEnd else { return }
+    request.status = .cancelled
+    let cancelled = request
+    logger.info("[ChatSession] media request cancelled qid=\(self.questionId) id=\(cancelled.requestId)")
+    Task {
+      await attempt({ try await self.service.setMediaRequest(cancelled) })
+    }
+  }
+
+  func answerMediaRequest(_ answer: LessonMediaAnswer) async -> String? {
+    guard var request = incomingMediaRequest else { return nil }
+    incomingMediaRequest = nil
+    handledMediaRequestIds.insert(request.requestId)
+    guard !hasReportedLessonEnd else { return nil }
+    let type = request.conversationType
+
+    var error: String?
+    switch answer {
+    case .decline:
+      break
+    case .full:
+      error = await prepareMedia(for: type)
+    case .teacherOnly:
+      // Nothing of this side's is captured, so nothing needs permission.
+      break
+    }
+    // The lesson switches before the answer goes out, so the teacher, reading
+    // the answer, finds the medium already moved.
+    if error == nil, answer != .decline {
+      error = await publishOwnConversationType(type)
+    }
+
+    switch (answer, error) {
+    case (_, .some), (.decline, _):
+      request.status = .declined
+    case (.full, nil):
+      request.status = .approvedFull
+    case (.teacherOnly, nil):
+      request.status = .approvedTeacherOnly
+    }
+    let answered = request
+    AnalyticsService.shared.logEvent(AnalyticsEvent.mediaRequestAnswered, parameters: [
+      "question_id": questionId,
+      "conversation_type": type,
+      "answer": error == nil ? answer.rawValue : "failed"
+    ])
+    logger.info("[ChatSession] media request answered qid=\(self.questionId) type=\(type) status=\(answered.status.rawValue)")
+    await attempt({ try await self.service.setMediaRequest(answered) })
+    return error
+  }
+
+  func acknowledgeMediaRequestOutcome() {
+    mediaRequestOutcome = nil
+  }
+
+  func requestCapturePermission(_ kind: CapturePermissionKind) async -> Bool {
+    let state = await PermissionService.shared.requestCapturePermission(for: kind)
+    if !state.isGranted {
+      AnalyticsService.shared.logEvent(AnalyticsEvent.permissionDenied, parameters: [
+        "permission_type": kind == .camera ? "camera" : "microphone",
+        "conversation_type": details?.conversationType ?? ""
+      ])
+    }
+    return state.isGranted
+  }
+
+  private func receiveMediaRequest(_ request: LessonMediaRequest?) {
+    guard request != mediaRequest else { return }
+    mediaRequest = request
+    guard let request else { return }
+
+    if isTeacherRole {
+      if outgoingMediaRequest == nil, request.status == .requested,
+         !handledMediaRequestIds.contains(request.requestId) {
+        // An ask this teacher left standing before rejoining: still theirs.
+        outgoingMediaRequest = request
+        return
+      }
+      guard request.requestId == outgoingMediaRequest?.requestId else { return }
+      let type = request.conversationType
+      switch request.status {
+      case .requested, .cancelled:
+        return
+      case .approvedFull:
+        mediaRequestOutcome = .approvedFull(type)
+      case .approvedTeacherOnly:
+        mediaRequestOutcome = .approvedTeacherOnly(type)
+      case .declined:
+        mediaRequestOutcome = .declined(type)
+      }
+      outgoingMediaRequest = nil
+      handledMediaRequestIds.insert(request.requestId)
+      return
+    }
+
+    if request.status == .requested, !handledMediaRequestIds.contains(request.requestId) {
+      incomingMediaRequest = request
+    } else if incomingMediaRequest?.requestId == request.requestId {
+      // Taken back by the teacher.
+      incomingMediaRequest = nil
     }
   }
 
@@ -3523,9 +3891,14 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
     LiveKitService.shared.currentMediaQuality()
   }
 
-  func connectMedia(enableVideo: Bool) {
-    logger.info("[ChatSession] connecting media questionId=\(self.questionId) role=\(self.role) video=\(enableVideo)")
-    LiveKitService.shared.startConnecting(roomName: liveKitRoom, token: liveKitToken, enableVideo: enableVideo)
+  func connectMedia(enableVideo: Bool, publishMicrophone: Bool) {
+    logger.info("[ChatSession] connecting media questionId=\(self.questionId) role=\(self.role) video=\(enableVideo) mic=\(publishMicrophone)")
+    LiveKitService.shared.startConnecting(
+      roomName: liveKitRoom,
+      token: liveKitToken,
+      enableVideo: enableVideo,
+      publishMicrophone: publishMicrophone
+    )
   }
 
   func waitUntilMediaConnected() async -> Bool {
@@ -3638,6 +4011,14 @@ private enum AndroidChatBridge {
   )!
   private static let fetchBoardPermissionMethod = managerClass.getStaticMethodID(
     name: "fetchBoardPermissionJson",
+    sig: "(Ljava/lang/String;)Ljava/lang/String;"
+  )!
+  private static let setMediaRequestMethod = managerClass.getStaticMethodID(
+    name: "setMediaRequest",
+    sig: "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"
+  )!
+  private static let fetchMediaRequestMethod = managerClass.getStaticMethodID(
+    name: "fetchMediaRequestJson",
     sig: "(Ljava/lang/String;)Ljava/lang/String;"
   )!
   private static let fetchMediaPendingMethod = managerClass.getStaticMethodID(
@@ -3904,6 +4285,31 @@ private enum AndroidChatBridge {
     try jniContext {
       try managerClass.callStatic(
         method: fetchBoardPermissionMethod,
+        options: [.kotlincompat],
+        args: [questionId.toJavaParameter(options: [.kotlincompat])]
+      )
+    } as String
+  }
+
+  static func setMediaRequest(questionId: String, status: String, requestId: String, conversationType: String) throws {
+    try jniContext {
+      try managerClass.callStatic(
+        method: setMediaRequestMethod,
+        options: [.kotlincompat],
+        args: [
+          questionId.toJavaParameter(options: [.kotlincompat]),
+          status.toJavaParameter(options: [.kotlincompat]),
+          requestId.toJavaParameter(options: [.kotlincompat]),
+          conversationType.toJavaParameter(options: [.kotlincompat])
+        ]
+      )
+    }
+  }
+
+  static func fetchMediaRequest(questionId: String) throws -> String {
+    try jniContext {
+      try managerClass.callStatic(
+        method: fetchMediaRequestMethod,
         options: [.kotlincompat],
         args: [questionId.toJavaParameter(options: [.kotlincompat])]
       )

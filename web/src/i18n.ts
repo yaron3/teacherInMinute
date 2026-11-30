@@ -83,6 +83,26 @@ const strings = {
     allow: "Allow",
     decline: "Decline",
     peerOfferTitleStudent: (m: string) => `The student switched to ${m}`,
+    // The teacher asking for sound or video, and the student's answer.
+    mediaRequestTitle: (video: boolean): string => (video ? "Your teacher wants to turn on video" : "Your teacher wants to turn on audio"),
+    mediaRequestBody: (video: boolean): string =>
+      video
+        ? "You can both be on camera, or just watch and listen to your teacher and reply in the chat."
+        : "You can both talk, or just listen to your teacher and reply in the chat.",
+    mediaRequestFull: (video: boolean): string => (video ? "Video for both of us" : "Audio for both of us"),
+    mediaRequestTeacherOnly: (video: boolean): string => (video ? "Only my teacher's camera and microphone" : "Only my teacher's microphone"),
+    mediaRequestDecline: "No thanks",
+    mediaRequestPending: (video: boolean): string =>
+      video ? "Asked the student to turn on video — waiting for an answer." : "Asked the student to turn on audio — waiting for an answer.",
+    mediaRequestCancel: "Cancel",
+    mediaRequestOutcome: (answer: "full" | "teacherOnly" | "decline", video: boolean): string =>
+      answer === "full"
+        ? video ? "The student turned on video." : "The student turned on audio."
+        : answer === "teacherOnly"
+          ? video
+            ? "The student will watch and listen — only your camera and microphone are on."
+            : "The student will listen — only your microphone is on."
+          : video ? "The student declined video." : "The student declined audio.",
     studentCameraOff: "The student's camera is off",
     studentOnChat: "The student is staying on chat for now.",
     minutesWarning: (s: number) => `Under a minute of credit left (${s}s)`,
@@ -420,6 +440,25 @@ const strings = {
     allow: "אישור",
     decline: "דחייה",
     peerOfferTitleStudent: (m: string) => `התלמיד/ה עבר/ה ל${m}`,
+    mediaRequestTitle: (video: boolean) => (video ? "המורה מבקש/ת להפעיל וידאו" : "המורה מבקש/ת להפעיל שמע"),
+    mediaRequestBody: (video: boolean) =>
+      video
+        ? "אפשר ששניכם תופיעו במצלמה, או רק לצפות ולהקשיב למורה ולענות בצ׳אט."
+        : "אפשר לדבר שניכם, או רק להקשיב למורה ולענות בצ׳אט.",
+    mediaRequestFull: (video: boolean) => (video ? "וידאו לשנינו" : "שמע לשנינו"),
+    mediaRequestTeacherOnly: (video: boolean) => (video ? "רק המצלמה והמיקרופון של המורה" : "רק המיקרופון של המורה"),
+    mediaRequestDecline: "לא, תודה",
+    mediaRequestPending: (video: boolean) =>
+      video ? "ביקשת מהתלמיד/ה להפעיל וידאו — ממתינים לתשובה." : "ביקשת מהתלמיד/ה להפעיל שמע — ממתינים לתשובה.",
+    mediaRequestCancel: "ביטול",
+    mediaRequestOutcome: (answer: "full" | "teacherOnly" | "decline", video: boolean) =>
+      answer === "full"
+        ? video ? "התלמיד/ה הפעיל/ה וידאו." : "התלמיד/ה הפעיל/ה שמע."
+        : answer === "teacherOnly"
+          ? video
+            ? "התלמיד/ה יצפה/תצפה ויקשיב/תקשיב — רק המצלמה והמיקרופון שלך פעילים."
+            : "התלמיד/ה יקשיב/תקשיב — רק המיקרופון שלך פעיל."
+          : video ? "התלמיד/ה לא אישר/ה וידאו." : "התלמיד/ה לא אישר/ה שמע.",
     studentCameraOff: "המצלמה של התלמיד/ה כבויה",
     studentOnChat: "התלמיד/ה נשאר/ת בצ׳אט בינתיים.",
     minutesWarning: (s: number) => `נותרה פחות מדקה (${s} שנ׳)`,

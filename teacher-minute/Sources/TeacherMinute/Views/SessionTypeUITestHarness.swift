@@ -96,7 +96,50 @@ struct SessionTypeUITestHarness: View {
           .accessibilityIdentifier("uitest_board_stroke_count")
       }
       .background(AppTheme(colorScheme: colorScheme).cardBackground)
+
+      if Self.isMediaRequestRequested {
+        mediaRequestControls
+          .background(AppTheme(colorScheme: colorScheme).cardBackground)
+      }
     }
+  }
+
+  /// With `-uiTestMediaRequest`, a second row plays the other side's part in
+  /// asking for audio or video. Kept off otherwise, so the screen the other
+  /// tests measure stays the size they expect.
+  static let mediaRequestArgument = "-uiTestMediaRequest"
+
+  static var isMediaRequestRequested: Bool {
+    ProcessInfo.processInfo.arguments.contains(mediaRequestArgument)
+  }
+
+  /// The teacher's ask to this student, or the student's answer to this teacher.
+  var mediaRequestControls: some View {
+    HStack(spacing: 8) {
+      if viewModel.role == "teacher" {
+        harnessButton("Ans: both", id: "uitest_student_answer_full") {
+          viewModel.simulateStudentAnswer(.full)
+        }
+        harnessButton("Ans: teacher", id: "uitest_student_answer_teacher_only") {
+          viewModel.simulateStudentAnswer(.teacherOnly)
+        }
+        harnessButton("Ans: no", id: "uitest_student_answer_decline") {
+          viewModel.simulateStudentAnswer(.decline)
+        }
+      } else {
+        harnessButton("Ask: audio", id: "uitest_teacher_requests_audio") {
+          viewModel.simulateTeacherMediaRequest("audio")
+        }
+        harnessButton("Ask: video", id: "uitest_teacher_requests_video") {
+          viewModel.simulateTeacherMediaRequest("video")
+        }
+        harnessButton("Ask: none", id: "uitest_teacher_request_cancel") {
+          viewModel.simulateTeacherMediaRequest(nil)
+        }
+      }
+    }
+    .padding(.horizontal, 8)
+    .padding(.bottom, 8)
   }
 
   /// A message from the other side, as it arrives in the thread.
@@ -121,6 +164,17 @@ struct SessionTypeUITestHarness: View {
       createdAt: Date().timeIntervalSince1970 * 1000,
       isMine: false
     )
+  }
+
+  func harnessButton(_ title: String, id: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Text(verbatim: title)
+        .font(.system(size: 11, weight: .semibold))
+        .frame(maxWidth: .infinity)
+        .frame(height: 32)
+    }
+    .buttonStyle(.bordered)
+    .accessibilityIdentifier(id)
   }
 
   func peerButton(_ conversationType: String) -> some View {

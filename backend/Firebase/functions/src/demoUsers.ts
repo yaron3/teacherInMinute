@@ -3,7 +3,11 @@
 // Accounts used for screenshots, demos and testing are marked from the admin
 // console with `users/{uid}.isDemoUser = true`, and every statistic leaves them
 // out: the admin dashboard, the platform averages the apps show, and the
-// online-teacher history. They still work as ordinary accounts in the app.
+// online-teacher history. They otherwise work as ordinary accounts in the app,
+// with one exception: a question a demo student asks goes to demo teachers
+// only (`askedByDemoUser`, see rosterFor in ./dispatch), so a demo can never
+// page or bill a real teacher. Demo teachers still get real students'
+// questions.
 //
 // Unrelated to `isDemo` on a question, which marks a question the demo-student
 // service simulated (see ./demoStudent).

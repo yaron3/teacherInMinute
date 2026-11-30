@@ -13,11 +13,14 @@ const MAX_ATTEMPTS = 3;
 /** Joins the lesson's LiveKit room and publishes the microphone, and the
  *  camera for a video lesson. A camera that will not start falls back to
  *  audio rather than take the lesson down, as on the apps. Retries a connect
- *  lost to a flaky network before giving up, like LiveKitService. */
+ *  lost to a flaky network before giving up, like LiveKitService.
+ *  `publishMicrophone` false joins only to listen: a student who let only the
+ *  teacher turn sound on. */
 export async function connectMedia(
   token: string,
   withVideo: boolean,
   handlers: MediaHandlers,
+  publishMicrophone = true,
 ): Promise<{ room: Room; cameraFailed: boolean }> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
@@ -29,7 +32,7 @@ export async function connectMedia(
       .on(RoomEvent.Disconnected, () => handlers.onDisconnected());
     try {
       await room.connect(LIVEKIT_URL, token);
-      await room.localParticipant.setMicrophoneEnabled(true);
+      if (publishMicrophone) await room.localParticipant.setMicrophoneEnabled(true);
       let cameraFailed = false;
       if (withVideo) {
         try {
@@ -69,9 +72,9 @@ export async function setCamera(room: Room, on: boolean) {
 
 /** Asks the browser for the microphone (and camera) up front, so a lesson only
  *  switches medium once the devices are allowed — prepareMedia on the apps. */
-export async function probeDevices(withVideo: boolean): Promise<boolean> {
+export async function probeDevices(withVideo: boolean, withAudio = true): Promise<boolean> {
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: withVideo });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: withAudio, video: withVideo });
     stream.getTracks().forEach((t) => t.stop());
     return true;
   } catch (error) {

@@ -278,6 +278,39 @@ export function watchPeerViewport(questionId: string, peer: Role, onChange: (v: 
   });
 }
 
+// ─── Asking for sound or video: questions/{qid}/mediaRequest ──────────────────
+// The teacher writes `requested` (or `cancelled`) under a fresh requestId; the
+// student answers under the same id: `approvedFull` (both send),
+// `approvedTeacherOnly` (only the teacher sends; the student listens) or
+// `declined`. On an approval the student switches conversationType first.
+// See LessonMediaRequest on the apps.
+
+export type MediaRequestStatus = "requested" | "approvedFull" | "approvedTeacherOnly" | "declined" | "cancelled";
+const MEDIA_REQUEST_STATUSES: MediaRequestStatus[] = ["requested", "approvedFull", "approvedTeacherOnly", "declined", "cancelled"];
+
+export interface MediaRequest {
+  status: MediaRequestStatus;
+  requestId: string;
+  conversationType: "audio" | "video";
+}
+
+export function watchMediaRequest(questionId: string, onChange: (r: MediaRequest | null) => void): Unsubscribe {
+  return onValue(ref(database, `questions/${questionId}/mediaRequest`), (snap) => {
+    const d = snap.val();
+    const ok =
+      d &&
+      MEDIA_REQUEST_STATUSES.includes(d.status) &&
+      typeof d.requestId === "string" &&
+      d.requestId &&
+      (d.conversationType === "audio" || d.conversationType === "video");
+    onChange(ok ? { status: d.status, requestId: d.requestId, conversationType: d.conversationType } : null);
+  });
+}
+
+export async function writeMediaRequest(questionId: string, request: MediaRequest): Promise<void> {
+  await set(ref(database, `questions/${questionId}/mediaRequest`), { ...request, updatedAt: serverTimestamp() });
+}
+
 // ─── Leave to draw: questions/{qid}/boardPermission ───────────────────────────
 // The student asks with `requested` under a fresh requestId; the teacher answers
 // `granted` or `declined` under the same id (BoardDrawPermission).
