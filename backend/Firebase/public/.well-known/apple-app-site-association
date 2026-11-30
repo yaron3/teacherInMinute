@@ -1,0 +1,13 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["5WRH6356JL.com.yaronj.student"],
+        "components": [
+          { "/": "/paypal/return*", "comment": "PayPal checkout approved: back to the app" },
+          { "/": "/paypal/cancel*", "comment": "PayPal checkout cancelled: back to the app" }
+        ]
+      }
+    ]
+  }
+}
