@@ -137,6 +137,8 @@ simulator panel. Record every staging account in the table below.
 | Role | Email | Password | Display name |
 |------|-------|----------|--------------|
 | Teacher | `teacher_demo_staging@example.com` | `123456` | Ton Din |
+| Student | `student_role_staging@example.com` | `123456` | — (stopped before Complete Profile) |
+| Teacher | `teacher_role_staging@example.com` | `123456` | — (stopped before Complete Profile) |
 
 This covers staging only. On a build pointed at production (`TIM_FIREBASE_ENV=Prod`,
 the demo accounts above), the user still types the password.

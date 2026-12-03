@@ -57,6 +57,43 @@ This project is both a stand-alone Swift Package Manager module,
 as well as an Xcode project that builds and translates the project
 into a Kotlin Gradle project for Android using the skipstone plugin.
 
+### Staging builds for testing
+
+Besides Debug (a debug build on the staging project) and Release (production),
+there is a **Staging** build: release-style (optimised, signed) and talking to
+the staging Firebase project. Testers get it through Firebase App Distribution
+in the staging project.
+
+| | iOS | Android |
+| --- | --- | --- |
+| Build | Xcode configuration `Staging`; schemes `Instant Teacher Staging`, `Pro Teacher Staging` | build type `staging` (`:app:bundleStudentStaging`, `:app:bundleTeacherStaging`) |
+| Firebase project | `TIM_FIREBASE_ENV_STAGING` in `Config/Environment.xcconfig` | the same line |
+
+Staging keeps each app's real id (the staging Firebase apps are registered
+under them), so a staging build replaces an installed production one, and the
+build number and version code are shared with production builds.
+
+```sh
+FIREBASE_GROUPS=testers scripts/release-staging.sh [both|student|teacher]
+PLATFORMS=android scripts/release-staging.sh        # Android only (or ios)
+```
+
+`release-staging.sh` builds Android APKs and iOS ad hoc `.ipa` files and
+uploads them to App Distribution, sending them to `FIREBASE_GROUPS` (group
+aliases) and `FIREBASE_TESTERS` (emails); with neither, they wait in the
+console. It moves no build number. An ad hoc iOS build installs only on a
+device registered in the Apple developer account, and Android will not install
+it over the Play Store's copy (another signing key), so testers uninstall that
+first. App Distribution must be switched on in the staging project once
+(Firebase console → App Distribution → Get started).
+
+The same builds can still go to TestFlight and Play's internal track:
+
+```sh
+TIM_BUILD=staging scripts/archive-ios.sh            # TestFlight
+TIM_BUILD=staging scripts/bundle-android.sh         # Play internal track
+```
+
 ### Google Play signing
 
 Create a local upload keystore before building a Play release:
