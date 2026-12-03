@@ -1,7 +1,4 @@
 import SwiftUI
-#if canImport(UIKit) && !os(Android)
-import UIKit
-#endif
 
 /// Hold-to-snap: a pen stroke whose finger rests at the end for a moment turns
 /// into the line, circle, triangle or rectangle it was aiming at, the way
@@ -57,10 +54,9 @@ extension WhiteboardView {
     ) else { return }
     activeStroke = shape.points
     isActiveStrokeSnapped = true
+    // Fires the board's `.sensoryFeedback`: a light tap on iOS and Android.
+    snapFeedbackCount &+= 1
     trackShapeSnap(shape.kind)
-#if canImport(UIKit) && !os(Android)
-    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-#endif
   }
 
   /// With "Always straighten" on, the stroke snaps as the finger lifts, so

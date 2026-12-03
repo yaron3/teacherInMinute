@@ -121,6 +121,8 @@ struct WhiteboardView: View {
   /// Set in Settings → Preferences: every pen stroke snaps as the finger
   /// lifts, with no need to rest on it.
   @AppStorage(SessionPreferences.boardAlwaysStraightenKey) var alwaysStraighten = false
+  /// Counts snaps; each change gives the light tap of `.sensoryFeedback`.
+  @State var snapFeedbackCount = 0
 
   @Environment(\.horizontalSizeClass) var hSizeClass
   @Environment(\.colorScheme) var colorScheme
@@ -767,6 +769,9 @@ struct WhiteboardView: View {
 	  }
 	}
 	.overlay(gestureLayer(viewSize: viewSize))
+	// A stroke snapping to a shape: SwiftUI's own "snapped to a guide" tap,
+	// which Skip plays on Android too (it needs the VIBRATE permission).
+	.sensoryFeedback(.alignment, trigger: snapFeedbackCount)
 	.overlay(alignment: .bottomTrailing) {
 	  jumpToPeerButton(viewSize: viewSize)
 	}
