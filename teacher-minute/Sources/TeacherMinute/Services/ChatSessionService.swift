@@ -1823,6 +1823,8 @@ extension ChatSessionViewModeling {
   var boardHintText: String { LocalizationSupport.localized("Use your finger to write or sketch.") }
   /// How to get hold-to-snap, which has no button of its own.
   var boardSnapHintText: String { LocalizationSupport.localized("Pause at the end of a line or shape to straighten it.") }
+  /// The same, with "Always straighten" on in Settings.
+  var boardAutoSnapHintText: String { LocalizationSupport.localized("Your lines and shapes straighten when you lift your finger.") }
   var seeOtherSideLabel: String { LocalizationSupport.localized("See the other side") }
   var boardZoomInLabel: String { LocalizationSupport.localized("Zoom in on the board") }
   var boardZoomOutLabel: String { LocalizationSupport.localized("Zoom out of the board") }

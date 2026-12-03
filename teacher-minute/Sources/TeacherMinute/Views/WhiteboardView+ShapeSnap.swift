@@ -63,6 +63,14 @@ extension WhiteboardView {
 #endif
   }
 
+  /// With "Always straighten" on, the stroke snaps as the finger lifts, so
+  /// there is no need to rest on it. A stroke already snapped by a rest, or
+  /// one that is not a shape, is left as it is.
+  func snapOnLiftIfAlways(viewSize: CGSize) {
+    guard alwaysStraighten else { return }
+    snapActiveStroke(viewSize: viewSize)
+  }
+
   /// Forgets the stroke under way: any rest timer still running does nothing.
   func resetShapeSnap() {
     snapHoldGeneration &+= 1

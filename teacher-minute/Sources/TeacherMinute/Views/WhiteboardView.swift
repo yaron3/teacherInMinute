@@ -118,6 +118,9 @@ struct WhiteboardView: View {
   @State var snapHoldGeneration = 0
   /// The pen stroke under way has become a shape and stays one until lift.
   @State var isActiveStrokeSnapped = false
+  /// Set in Settings → Preferences: every pen stroke snaps as the finger
+  /// lifts, with no need to rest on it.
+  @AppStorage(SessionPreferences.boardAlwaysStraightenKey) var alwaysStraighten = false
 
   @Environment(\.horizontalSizeClass) var hSizeClass
   @Environment(\.colorScheme) var colorScheme
@@ -698,7 +701,7 @@ struct WhiteboardView: View {
 		  Text(viewModel.boardHintText)
 			.font(.system(size: 12))
 			.foregroundStyle(theme.secondaryText)
-		  Text(viewModel.boardSnapHintText)
+		  Text(alwaysStraighten ? viewModel.boardAutoSnapHintText : viewModel.boardSnapHintText)
 			.font(.system(size: 12))
 			.foregroundStyle(theme.secondaryText)
 			.multilineTextAlignment(.center)
@@ -811,6 +814,7 @@ struct WhiteboardView: View {
 		}
 	  },
 	  onDrawEnded: {
+		snapOnLiftIfAlways(viewSize: viewSize)
 		resetShapeSnap()
 		guard !isDrawGestureBlocked else {
 		  isDrawGestureBlocked = false
@@ -885,6 +889,7 @@ struct WhiteboardView: View {
 		  }
 		  .onEnded { _ in
 			lastMoveDragTranslation = .zero
+			snapOnLiftIfAlways(viewSize: viewSize)
 			resetShapeSnap()
 			guard !isMoveMode else {
 			  return

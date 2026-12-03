@@ -192,6 +192,9 @@ struct RemoteConfigLocalizationService: LocalizationServiceProtocol {
         "Save board to gallery?": "לשמור את הלוח לגלריה?",
         // Hold-to-snap on the board, until the Remote Config copy is live.
         "Pause at the end of a line or shape to straighten it.": "עצור לרגע בסוף קו או צורה כדי ליישר אותם.",
+        "Your lines and shapes straighten when you lift your finger.": "קווים וצורות מתיישרים כשמרימים את האצבע.",
+        "Always straighten lines and shapes": "תמיד ליישר קווים וצורות",
+        "Straightens what you draw on the lesson board as soon as you lift your finger. When off, pause at the end of a stroke to straighten it.": "מיישר את מה שמציירים על לוח השיעור ברגע שמרימים את האצבע. כשהאפשרות כבויה, אפשר לעצור לרגע בסוף הקו כדי ליישר אותו.",
         "The session ended. Do you want to save the board image to your device gallery?": "השיעור הסתיים. האם ברצונך לשמור את תמונת הלוח לגלריית המכשיר?",
         "The board will be saved to the chat. Do you also want to save it to your device gallery?": "הלוח יישמר בצ׳אט. האם ברצונך לשמור אותו גם לגלריית המכשיר?",
         "Save to gallery": "שמירה לגלריה",

@@ -1690,6 +1690,48 @@
       },
       "valueType": "STRING"
     },
+    "always_straighten_lines": {
+      "defaultValue": {
+        "value": "Always straighten lines and shapes"
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "תמיד ליישר קווים וצורות"
+        },
+        "HebrewApp": {
+          "value": "תמיד ליישר קווים וצורות"
+        }
+      },
+      "valueType": "STRING"
+    },
+    "straightens_what_you": {
+      "defaultValue": {
+        "value": "Straightens what you draw on the lesson board as soon as you lift your finger. When off, pause at the end of a stroke to straighten it."
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "מיישר את מה שמציירים על לוח השיעור ברגע שמרימים את האצבע. כשהאפשרות כבויה, אפשר לעצור לרגע בסוף הקו כדי ליישר אותו."
+        },
+        "HebrewApp": {
+          "value": "מיישר את מה שמציירים על לוח השיעור ברגע שמרימים את האצבע. כשהאפשרות כבויה, אפשר לעצור לרגע בסוף הקו כדי ליישר אותו."
+        }
+      },
+      "valueType": "STRING"
+    },
+    "your_lines_and": {
+      "defaultValue": {
+        "value": "Your lines and shapes straighten when you lift your finger."
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "קווים וצורות מתיישרים כשמרימים את האצבע."
+        },
+        "HebrewApp": {
+          "value": "קווים וצורות מתיישרים כשמרימים את האצבע."
+        }
+      },
+      "valueType": "STRING"
+    },
     "this_usually_takes": {
       "defaultValue": {
         "value": "This usually takes under 30 seconds."
