@@ -190,6 +190,8 @@ struct RemoteConfigLocalizationService: LocalizationServiceProtocol {
           "זהו חשבון מורה. מורים צריכים להשתמש ב-%@, האפליקציה שלנו למורים. היא עדיין לא זמינה; ברגע שתהיה, יופיע כאן קישור להורדה.",
         "Download %@": "להורדת %@",
         "Save board to gallery?": "לשמור את הלוח לגלריה?",
+        // Hold-to-snap on the board, until the Remote Config copy is live.
+        "Pause at the end of a line or shape to straighten it.": "עצור לרגע בסוף קו או צורה כדי ליישר אותם.",
         "The session ended. Do you want to save the board image to your device gallery?": "השיעור הסתיים. האם ברצונך לשמור את תמונת הלוח לגלריית המכשיר?",
         "The board will be saved to the chat. Do you also want to save it to your device gallery?": "הלוח יישמר בצ׳אט. האם ברצונך לשמור אותו גם לגלריית המכשיר?",
         "Save to gallery": "שמירה לגלריה",

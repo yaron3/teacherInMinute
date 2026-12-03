@@ -1530,6 +1530,11 @@ extension ChatSessionViewModeling {
   func answerBoardDrawRequest(approve: Bool) {}
   func acknowledgeBoardDrawDeclined() {}
 
+  /// A pen stroke on the board snapped to a shape (`kind`: line, circle…).
+  func boardShapeSnapped(kind: String) {
+    AnalyticsService.shared.logEvent(AnalyticsEvent.boardShapeSnapped, parameters: ["kind": kind])
+  }
+
   func requestCapturePermission(_ kind: CapturePermissionKind) async -> Bool { true }
 
   /// Joins with the microphone, as every side did before listening was a choice.
@@ -1816,6 +1821,8 @@ extension ChatSessionViewModeling {
   var clearLabel: String { LocalizationSupport.localized("Clear") }
   var dismissLabel: String { LocalizationSupport.localized("Dismiss") }
   var boardHintText: String { LocalizationSupport.localized("Use your finger to write or sketch.") }
+  /// How to get hold-to-snap, which has no button of its own.
+  var boardSnapHintText: String { LocalizationSupport.localized("Pause at the end of a line or shape to straighten it.") }
   var seeOtherSideLabel: String { LocalizationSupport.localized("See the other side") }
   var boardZoomInLabel: String { LocalizationSupport.localized("Zoom in on the board") }
   var boardZoomOutLabel: String { LocalizationSupport.localized("Zoom out of the board") }

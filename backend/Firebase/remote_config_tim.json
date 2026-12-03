@@ -1676,6 +1676,20 @@
       },
       "valueType": "STRING"
     },
+    "pause_the_end": {
+      "defaultValue": {
+        "value": "Pause at the end of a line or shape to straighten it."
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "עצור לרגע בסוף קו או צורה כדי ליישר אותם."
+        },
+        "HebrewApp": {
+          "value": "עצור לרגע בסוף קו או צורה כדי ליישר אותם."
+        }
+      },
+      "valueType": "STRING"
+    },
     "this_usually_takes": {
       "defaultValue": {
         "value": "This usually takes under 30 seconds."
