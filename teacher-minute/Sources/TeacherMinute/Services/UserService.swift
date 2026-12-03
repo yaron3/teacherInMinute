@@ -54,6 +54,21 @@ final class UserService {
 	logger.info("Saved anonymous student profile for uid: \(uid)")
   }
 
+  /// Stamps a new account with the role of the app it was made in.
+  ///
+  /// The installed app decides the role, so it is written the moment the
+  /// account exists rather than at the end of onboarding: an account whose
+  /// owner stops halfway is still a student or a teacher, never neither.
+  /// Only for an account that has no role yet — an existing role is never
+  /// overwritten, since an account of the other app is refused, not converted.
+  func saveAppRole(uid: String) async throws {
+	try await Firestore.firestore().collection("users").document(uid).setData([
+	  "uid": uid,
+	  "role": AuthRole.appRole.rawValue,
+	], merge: true)
+	logger.info("[UserService] saved app role \(AuthRole.appRole.rawValue) for uid: \(uid)")
+  }
+
   /// An anonymous student's account now has an email or a provider linked
   /// to it: the same uid, no longer anonymous.
   func markAnonymousProfileRegistered(uid: String) async throws {
@@ -175,14 +190,14 @@ final class UserService {
 	  return .home(role: .student)
 	}
 
-	guard let data = try await fetchRaw(uid: uid) else {
+	// An account with no role yet — new, or made before the role was written
+	// at sign-up — takes this app's role now and starts onboarding.
+	let fetched = try await fetchRaw(uid: uid)
+	let roleString = fetched?["role"] as? String ?? ""
+	guard let data = fetched, !roleString.isEmpty else {
+	  await attempt({ try await saveAppRole(uid: uid) })
 	  return onboardingStart
 	}
-
-	// The role is saved with the profile, so an account without one has not
-	// finished onboarding yet: it starts over as this app's role.
-	let roleString = data["role"] as? String ?? ""
-	guard !roleString.isEmpty else { return onboardingStart }
 	let role: AuthRole = roleString == "teacher" ? .teacher : .student
 	guard role == AuthRole.appRole else { return .otherApp(role: role) }
 
@@ -209,6 +224,18 @@ final class UserService {
 	  let verifiesIdentityOnLaunch = RemoteConfigService.shared.getBool(
 		"teacher_identity_on_launch", default: false
 	  )
+	  // A teacher who has not finished onboarding (no name yet) resumes it
+	  // where the sign-up flow left them. The role is written at sign-up now,
+	  // so having one no longer means onboarding is done. With
+	  // `teacher_identity_onboarding` on, sign-up runs identity → subjects →
+	  // profile; with it off, it goes straight to the profile.
+	  if !hasName {
+		if RemoteConfigService.shared.getBool("teacher_identity_onboarding", default: false) {
+		  if !hasIdentityDocs { return .teacherIdentityVerification }
+		  if !hasSubjects { return .teacherSubjects }
+		}
+		return .completeProfile(role: .teacher)
+	  }
 	  if verifiesIdentityOnLaunch, !hasIdentityDocs { return .teacherIdentityVerification }
 	  if !hasSubjects      { return .teacherSubjects }
 			  if !(hasName && hasPhone) { return .completeProfile(role: .teacher) }

@@ -175,6 +175,10 @@ final class CreateAccountViewModel {
 	  await authService.finishReplacingAnonymousSession(anonymousSession)
 	  if let uid = Auth.auth().currentUser?.uid {
 		AnalyticsService.shared.setUser(uid: uid)
+		// The role is the app's, written now: an account never sits without
+		// one while its owner works through onboarding. Should this write
+		// fail, the next sign-in or launch writes it (`resumeRoute`).
+		await attempt({ try await UserService.shared.saveAppRole(uid: uid) })
 	  }
 	  AnalyticsService.shared.logEvent(AnalyticsEvent.signUpSuccess, parameters: ["method": "email"])
 	  sendVerificationEmail()
