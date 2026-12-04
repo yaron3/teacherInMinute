@@ -23,6 +23,7 @@ import { DEMO_USER_FIELD, readDemoUserUids } from "./demoUsers";
 import { DEFAULT_CURRENCY } from "./pricing";
 import { PayoutMethod, payoutMethodSummary } from "./payoutMethod";
 import { paymentsSmtpConfig, sendMail } from "./mailer";
+import { contactEmailFor, storedContactEmail } from "./contactEmail";
 import { CompletedQuestion, summarizeCompletedQuestions } from "./earnings";
 import {
   Amounts,
@@ -222,7 +223,10 @@ export const adminTeacherPayoutScan = onCall({ timeoutSeconds: 300 }, async (req
     return {
       ...row,
       name: teacherName(doc, auth),
-      email: auth?.email || text(doc?.email) || null,
+      // Where mail goes: the contact email when one is set, else sign-in.
+      email: contactEmailFor(doc, auth?.email || text(doc?.email)) || null,
+      loginEmail: auth?.email || text(doc?.email) || null,
+      contactEmail: storedContactEmail(doc) || null,
       language: teacherLanguage(doc),
       isDemoUser: doc?.[DEMO_USER_FIELD] === true,
       accountDisabled: auth?.disabled === true,
@@ -619,8 +623,12 @@ export const adminSendPayoutMethodReminder = onCall(async (req) => {
     );
   }
 
-  const auth = await admin.auth().getUser(teacherUid).catch(() => undefined);
-  const to = auth?.email?.trim() ?? "";
+  const [auth, userSnap] = await Promise.all([
+    admin.auth().getUser(teacherUid).catch(() => undefined),
+    firestore.collection("users").doc(teacherUid).get(),
+  ]);
+  // The teacher's contact email when an admin set one, else their sign-in address.
+  const to = contactEmailFor(userSnap.data(), auth?.email);
   if (!to.includes("@")) throw new HttpsError("failed-precondition", "This teacher has no email address");
 
   let messageId: string | false;

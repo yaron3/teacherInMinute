@@ -207,6 +207,10 @@ paid, through the end of a chosen month (default: last month):
 - **🧪 Mark demo** on a teacher's row, or in their lessons list, marks them as
   a demo user, leaving them out of payouts and statistics. **👤 Info** opens
   the teacher's details, which offer the same (also from the Users page).
+- A teacher's reminder goes to their **contact email** when one is set
+  (`users/{uid}.contactEmail`, server-owned), else to their sign-in address.
+  Set it in the user's details → Contact email → Edit. Setting it in the app
+  is YouTrack IT-55.
 - **💸 Transfer summary** lays out the transfers to make: per channel (bank,
   PayPal, Bit) each teacher's transfer details, amount, minutes taught and
   months, with a ✓ Paid button per row; and, apart, the money waiting for

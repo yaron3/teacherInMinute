@@ -2722,6 +2722,7 @@ function renderUserDetail(d) {
         <div style="margin-bottom:8px;font-weight:600;font-size:.85rem">Auth Account</div>
         <div class="info-row"><div class="info-key">UID</div><div class="info-val td-mono">${esc(a.uid)}</div></div>
         <div class="info-row"><div class="info-key">Email</div><div class="info-val">${esc(a.email||"—")}</div></div>
+        <div class="info-row"><div class="info-key" title="Where mail from us goes instead of the sign-in address">Contact email</div><div class="info-val">${fs.contactEmail ? esc(fs.contactEmail) : `<span style="color:var(--muted)">same as sign-in</span>`} <button class="btn-ghost btn-sm" onclick="setContactEmail(${jsArg(a.uid)},${jsArg(fs.contactEmail || "")})">Edit</button></div></div>
         <div class="info-row"><div class="info-key">Email Verified</div><div class="info-val">${a.emailVerified ? badge("Yes","green") : badge("No","red")}</div></div>
         <div class="info-row"><div class="info-key">Sign-in Providers</div><div class="info-val">${(a.providers||[]).map(p => `<span class="tag">${esc(p)}</span>`).join("") || "—"}</div></div>
         <div class="info-row"><div class="info-key">Account Status</div><div class="info-val">${a.disabled ? badge("Disabled","red") : badge("Active","green")}</div></div>
@@ -2772,6 +2773,22 @@ async function setRole(uid, role) {
     showToast(`Role set to ${role}`);
     viewUser(uid);
     if (allUsers.length) loadUsers();
+  } catch (e) {
+    showToast("Failed: " + e.message, "error");
+  }
+}
+
+/** A separate address for mail from us (payout reminders), or none to use the
+ *  sign-in address. The backend checks it can receive mail. */
+async function setContactEmail(uid, current) {
+  const entered = prompt("Contact email — where mail from us goes instead of the sign-in address.\nLeave empty to use the sign-in address.", current || "");
+  if (entered === null) return;
+  const email = entered.trim();
+  try {
+    const r = await call("adminMutateUser", { action: "setContactEmail", uid, email });
+    showToast(r.contactEmail ? `Contact email set to ${r.contactEmail}` : "Mail goes to the sign-in address");
+    viewUser(uid);
+    if (payoutScan && document.getElementById("page-payouts").classList.contains("active")) scanPayouts();
   } catch (e) {
     showToast("Failed: " + e.message, "error");
   }
@@ -3308,7 +3325,7 @@ function renderPayoutScan() {
       !t.payoutMethod && t.email ? `<button class="btn-ghost btn-sm" onclick="event.stopPropagation();openPayoutEmail(${jsArg(t.teacherUid)})">✉ Email</button>` : "",
     ].join(" ");
     return `<tr class="clickable-row" title="Show the lessons behind this amount" onclick="openOwedLessons(${jsArg(t.teacherUid)})">
-      <td>${person(t.name || t.email, t.teacherUid)}<div class="td-mono">${esc(t.email || "no email")}</div>${flags}</td>
+      <td>${person(t.name || t.email, t.teacherUid)}<div class="td-mono">${esc(t.loginEmail || t.email || "no email")}</div>${t.contactEmail ? `<div class="td-mono" title="Contact email — mail from us goes here">✉ ${esc(t.contactEmail)}</div>` : ""}${flags}</td>
       <td data-sort="${t.fromMs ?? ""}">${unpaidSinceHtml(t)}</td>
       <td style="max-width:260px">${months}</td>
       <td data-sort="${t.lessonCount}">${t.lessonCount}<div style="color:var(--muted);font-size:.7rem">${t.minutes} min</div></td>
@@ -3445,7 +3462,8 @@ function openPayoutEmail(uid) {
   const t = findPayoutTeacher(uid);
   if (!t) return;
   payoutEmailTeacher = t;
-  document.getElementById("payout-email-to").textContent = `${t.name ? t.name + " — " : ""}${t.email}`;
+  document.getElementById("payout-email-to").textContent =
+    `${t.name ? t.name + " — " : ""}${t.email}${t.contactEmail ? " (contact email)" : ""}`;
   setPayoutEmailLang(t.language === "he" ? "he" : "en");
   openModal("payout-email-modal");
 }

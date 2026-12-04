@@ -27,7 +27,10 @@ service cloud.firestore {
         // Set from the admin console; what this teacher is paid per minute.
         'teacherRatePerMinuteIls',
         // Set from the admin console; keeps an account out of statistics.
-        'isDemoUser'
+        'isDemoUser',
+        // Set from the admin console (validated); where mail from us goes
+        // instead of the sign-in address — see functions/src/contactEmail.ts.
+        'contactEmail'
       ];
     }
 

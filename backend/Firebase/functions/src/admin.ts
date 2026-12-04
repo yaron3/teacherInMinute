@@ -14,6 +14,8 @@ import { repairQuestionTimes } from "./questionTimes";
 import { DEMO_USER_FIELD, inChunks, readDemoUserUids } from "./demoUsers";
 import { deleteAccountData } from "./accountDeletion";
 import { sendMail, supportSmtpConfig } from "./mailer";
+import { CONTACT_EMAIL_FIELD } from "./contactEmail";
+import { validateEmail, emailRejectionMessage } from "./emailValidation";
 import { readSupportSettings, supportCaseUrl, writeSupportSettings } from "./supportSettings";
 import { contactAttachmentPaths } from "./contactAttachments";
 import { sendAdminPush } from "./fcm";
@@ -856,12 +858,14 @@ export const adminMutateUser = onCall({ timeoutSeconds: 540 }, async (req) => {
       | "enable"
       | "goOffline"
       | "setRole"
-      | "setTeacherRate";
+      | "setTeacherRate"
+      | "setContactEmail";
     uid: string;
     delta?: number;
     role?: string;
     /** ILS per minute; null returns the teacher to the default rate. */
     ratePerMinuteIls?: number | null;
+    email?: string;
   };
 
   const { action, uid } = data;
@@ -941,6 +945,21 @@ export const adminMutateUser = onCall({ timeoutSeconds: 540 }, async (req) => {
       );
       logger.info(`[admin] set teacher rate uid=${uid} rateIls=${rate ?? "default"} by=${req.auth?.token?.email}`);
       return { success: true };
+    }
+
+    case "setContactEmail": {
+      // Empty clears it, so mail goes back to the sign-in address.
+      const raw = typeof data.email === "string" ? data.email.trim() : "";
+      if (!raw) {
+        await firestore.collection("users").doc(uid).set({ [CONTACT_EMAIL_FIELD]: FieldValue.delete() }, { merge: true });
+        logger.info(`[admin] cleared contact email uid=${uid} by=${req.auth?.token?.email}`);
+        return { success: true, contactEmail: null };
+      }
+      const check = await validateEmail(raw);
+      if (!check.valid) throw new HttpsError("invalid-argument", emailRejectionMessage(check));
+      await firestore.collection("users").doc(uid).set({ [CONTACT_EMAIL_FIELD]: check.email }, { merge: true });
+      logger.info(`[admin] set contact email uid=${uid} by=${req.auth?.token?.email}`);
+      return { success: true, contactEmail: check.email };
     }
 
     default:

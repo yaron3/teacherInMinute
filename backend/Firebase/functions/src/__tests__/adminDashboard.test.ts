@@ -1847,3 +1847,55 @@ describe("Teacher Payouts — marking a teacher as demo", () => {
     expect(p.callsTo("adminSetDemoUsers")).toHaveLength(0);
   });
 });
+
+describe("Contact email", () => {
+  const detail = (firestore: any = {}) => ({
+    auth: { uid: "t-1", email: "login@example.com", providers: ["google.com"] },
+    firestore: { role: "teacher", fullName: "Dana Levi", ...firestore },
+    teacherDoc: null, purchases: [], questions: [], taughtQuestions: [], ratings: [],
+    messages: [], presence: { status: "offline", subjects: [] }, onlineEntry: null,
+  });
+  const editButton = (p: any) =>
+    p.$$("#user-modal-body .info-row").find((r: HTMLElement) => r.textContent!.includes("Contact email"))!.querySelector("button")!;
+
+  it("shows it in the user's details and sets it from there", async () => {
+    const p = await openPayouts({ adminGetUserDetail: detail(), adminMutateUser: { success: true, contactEmail: "pay@example.com" } });
+    p.button("#payouts-table tr:nth-child(1)", "👤 Info").click();
+    await p.settle();
+    expect(p.$("#user-modal-body").textContent).toContain("same as sign-in");
+
+    p.window.prompt = () => " pay@example.com ";
+    editButton(p).click();
+    await p.settle(); await p.settle();
+    expect(p.callsTo("adminMutateUser")[0].data).toEqual({ action: "setContactEmail", uid: "t-1", email: "pay@example.com" });
+    expect(p.callsTo("adminTeacherPayoutScan")).toHaveLength(2);
+  });
+
+  it("clears it with an empty answer, and does nothing on cancel", async () => {
+    const p = await openPayouts({ adminGetUserDetail: detail({ contactEmail: "pay@example.com" }), adminMutateUser: { success: true, contactEmail: null } });
+    p.button("#payouts-table tr:nth-child(1)", "👤 Info").click();
+    await p.settle();
+    expect(p.$("#user-modal-body").textContent).toContain("pay@example.com");
+
+    p.window.prompt = () => null;
+    editButton(p).click();
+    await p.settle();
+    expect(p.callsTo("adminMutateUser")).toHaveLength(0);
+
+    p.window.prompt = () => "";
+    editButton(p).click();
+    await p.settle();
+    expect(p.callsTo("adminMutateUser")[0].data).toEqual({ action: "setContactEmail", uid: "t-1", email: "" });
+  });
+
+  it("on Teacher Payouts, shows the contact email and sends the reminder there", async () => {
+    const p = await openPayouts({
+      adminTeacherPayoutScan: payoutScanResult([owedTeacher({ email: "pay@example.com", loginEmail: "login@example.com", contactEmail: "pay@example.com" })]),
+    });
+    const row = p.$("#payouts-table tr").textContent!;
+    expect(row).toContain("login@example.com");
+    expect(row).toContain("✉ pay@example.com");
+    p.button("#payouts-table tr:nth-child(1)", "✉ Email").click();
+    expect(p.$("#payout-email-to").textContent).toContain("pay@example.com (contact email)");
+  });
+});
