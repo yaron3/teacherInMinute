@@ -207,6 +207,16 @@ export function latestPayoutByTeacher(payouts: PayoutRecordLite[]): Map<string, 
 }
 
 /**
+ * Whether a lesson that ended at `endedAtMs` belongs to the period
+ * [`startMs`, `endMs`). A null start is open: a teacher never paid is owed
+ * everything before the end. The one rule the scan, the lesson list behind a
+ * row and the lesson list behind a log record all share, so their totals agree.
+ */
+export function inPayoutPeriod(endedAtMs: number, startMs: number | null, endMs: number): boolean {
+  return endedAtMs < endMs && (startMs === null || endedAtMs >= startMs);
+}
+
+/**
  * What every teacher is owed for lessons that ended before `periodEndMs` and
  * after their last payout. Teachers owed nothing are left out. Sorted by
  * amount owed, largest first.
@@ -222,10 +232,9 @@ export function summarizeUnpaidEarnings(input: {
   const byTeacher = new Map<string, TeacherUnpaid & { monthMap: Map<string, UnpaidMonth>; firstLessonMs: number }>();
 
   for (const lesson of input.lessons) {
-    if (lesson.endedAtMs >= input.periodEndMs) continue;
     const lastPayout = latest.get(lesson.teacherUid) ?? null;
-    // Paid already: it ended before the last payout's period closed.
-    if (lastPayout && lesson.endedAtMs < lastPayout.periodEndMs) continue;
+    // Before the last payout's period closed, it was paid already.
+    if (!inPayoutPeriod(lesson.endedAtMs, lastPayout?.periodEndMs ?? null, input.periodEndMs)) continue;
 
     let row = byTeacher.get(lesson.teacherUid);
     if (!row) {

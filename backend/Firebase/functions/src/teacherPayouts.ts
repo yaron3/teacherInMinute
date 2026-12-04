@@ -23,6 +23,7 @@ import { DEMO_USER_FIELD, readDemoUserUids } from "./demoUsers";
 import { DEFAULT_CURRENCY } from "./pricing";
 import { PayoutMethod, payoutMethodSummary } from "./payoutMethod";
 import { paymentsSmtpConfig, sendMail } from "./mailer";
+import { CompletedQuestion, summarizeCompletedQuestions } from "./earnings";
 import {
   Amounts,
   PAYOUT_NOTICES_COLLECTION,
@@ -32,6 +33,7 @@ import {
   TEACHER_PAYOUTS_COLLECTION,
   TeacherUnpaid,
   anyDateToMs,
+  inPayoutPeriod,
   latestPayoutByTeacher,
   lessonFromQuestion,
   parsePaidAmounts,
@@ -347,6 +349,71 @@ export const adminRecordTeacherPayout = onCall(async (req) => {
       `via=${paidVia} by=${recordedBy}`
   );
   return { payout: serialize({ ...record, id: ref.id, recordedAt: Date.now() }) };
+});
+
+// ─── adminTeacherPayoutLessons ───────────────────────────────────────────────
+
+/**
+ * The lessons behind a payout amount, for the console to list when a row is
+ * clicked:
+ *
+ *   { teacherUid, throughMonth } — what the scan counts as owed now: from the
+ *                                  end of the latest payout to `throughMonth`.
+ *   { payoutId }                 — what a recorded payout covered.
+ *
+ * Lessons are read and shaped as the teacher's own history screen reads them
+ * (`summarizeCompletedQuestions` in ./earnings), and counted only when they
+ * earned something — as the scan counts them, so the list adds up to the row.
+ */
+export const adminTeacherPayoutLessons = onCall(async (req) => {
+  assertAdmin(req);
+  const data = (req.data ?? {}) as Record<string, unknown>;
+  const payoutId = text(data.payoutId);
+
+  let teacherUid = text(data.teacherUid);
+  let startMs: number | null;
+  let endMs: number;
+  let throughMonth: string;
+
+  if (payoutId) {
+    const snap = await firestore.collection(TEACHER_PAYOUTS_COLLECTION).doc(payoutId).get();
+    const payout = payoutFromDoc(snap);
+    if (!payout) throw new HttpsError("not-found", "No such payout record");
+    teacherUid = payout.teacherUid;
+    endMs = payout.periodEndMs;
+    throughMonth = payout.throughMonth;
+    // Only a start taken from an earlier payout is a real boundary. A teacher's
+    // first payout covered everything before its end, whatever date the
+    // record shows as the start (account creation, or the first lesson).
+    startMs = snap.get("periodStartSource") === "lastPayout" ? anyDateToMs(snap.get("periodStart")) : null;
+  } else {
+    if (!teacherUid) throw new HttpsError("invalid-argument", "teacherUid or payoutId required");
+    try {
+      ({ throughMonth, periodEndMs: endMs } = payoutPeriodEnd(new Date(), data.throughMonth));
+    } catch (err) {
+      rethrowInput(err);
+    }
+    const existing = await firestore
+      .collection(TEACHER_PAYOUTS_COLLECTION)
+      .where("teacherUid", "==", teacherUid)
+      .get();
+    const payouts = existing.docs.map(payoutFromDoc).filter((p): p is PayoutRecordLite => p !== null);
+    startMs = latestPayoutByTeacher(payouts).get(teacherUid)?.periodEndMs ?? null;
+  }
+
+  const questionSnap = await firestore.collection("questions").where("teacherUid", "==", teacherUid).get();
+  const questions = questionSnap.docs.map((d) => ({ ...(d.data() as CompletedQuestion), id: d.id }));
+  const { lessons: all } = summarizeCompletedQuestions(questions, new Date());
+
+  const lessons = all
+    .filter((l) => l.earningsCents > 0 && inPayoutPeriod(Date.parse(l.endedAt), startMs, endMs))
+    .map((l) => ({ ...l, currency: l.currency || DEFAULT_CURRENCY }))
+    .sort((a, b) => a.endedAt.localeCompare(b.endedAt));
+
+  const totals: Amounts = {};
+  for (const l of lessons) totals[l.currency] = (totals[l.currency] ?? 0) + l.earningsCents;
+
+  return { teacherUid, payoutId: payoutId || null, throughMonth, startMs, endMs, lessons, totals };
 });
 
 // ─── adminListTeacherPayouts ─────────────────────────────────────────────────

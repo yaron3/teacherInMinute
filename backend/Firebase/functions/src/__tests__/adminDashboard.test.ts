@@ -1575,3 +1575,61 @@ describe("Teacher Payouts", () => {
     expect(p.window.__pwned).toBeUndefined();
   });
 });
+
+describe("Teacher Payouts — lessons behind an amount", () => {
+  const lessonsReply = {
+    teacherUid: "t-1", payoutId: null, throughMonth: "2026-11", startMs: Date.UTC(2026, 9, 1), endMs: Date.UTC(2026, 11, 1),
+    totals: { ILS: 84250 },
+    lessons: [
+      { questionId: "q1", endedAt: "2026-10-03T10:00:00.000Z", acceptedAt: "2026-10-03T09:50:00.000Z", durationSeconds: 600, lessonSeconds: 571,
+        earningsCents: 50000, costCents: 0, currency: "ILS", studentName: "Avi", studentImageURL: "", text: "Fractions", topic: "Math", photoUrls: [], studentRating: 5 },
+      { questionId: "q2", endedAt: "2026-11-20T10:00:00.000Z", acceptedAt: "2026-11-20T09:55:00.000Z", durationSeconds: 300, lessonSeconds: 280,
+        earningsCents: 34250, costCents: 0, currency: "ILS", studentName: "Maya", studentImageURL: "", text: "", topic: "English", photoUrls: [], studentRating: 0 },
+    ],
+  };
+
+  it("clicking a teacher lists the lessons owed, by month, adding up to the row", async () => {
+    const p = await openPayouts({ adminTeacherPayoutLessons: lessonsReply });
+    p.$("#payouts-table tr").click();
+    await p.settle();
+    expect(p.callsTo("adminTeacherPayoutLessons")[0].data).toEqual({ teacherUid: "t-1", throughMonth: "2026-11" });
+    expect(p.$("#payout-lessons-modal").classList.contains("open")).toBe(true);
+    const body = p.$("#payout-lessons-body").textContent!;
+    expect(body).toContain("October 2026 · 1 lesson");
+    expect(body).toContain("November 2026 · 1 lesson");
+    expect(body).toContain("Avi");
+    expect(body).toContain("Maya");
+    expect(body).not.toContain("Scan again");
+  });
+
+  it("warns when the lessons no longer add up to the scanned amount", async () => {
+    const p = await openPayouts({ adminTeacherPayoutLessons: { ...lessonsReply, totals: { ILS: 1 } } });
+    p.$("#payouts-table tr").click();
+    await p.settle();
+    expect(p.$("#payout-lessons-body").textContent).toContain("Scan again");
+  });
+
+  it("the row's buttons do their own thing, not open the lessons", async () => {
+    const p = await openPayouts({ adminTeacherPayoutLessons: lessonsReply });
+    p.button("#payouts-table tr:nth-child(1)", "✓ Mark paid").click();
+    p.button("#payouts-table tr:nth-child(1)", "✉ Email").click();
+    await p.settle();
+    expect(p.callsTo("adminTeacherPayoutLessons")).toHaveLength(0);
+  });
+
+  it("clicking a log record lists the lessons that payment covered", async () => {
+    const record = {
+      id: "t-1_2026-10", teacherUid: "t-1", teacherName: "Dana Levi", throughMonth: "2026-10", months: ["2026-10"],
+      paidDate: "2026-11-09", paidAt: 1, amounts: { ILS: 50000 }, computedAmounts: { ILS: 50000 }, paidVia: "bank", isLatest: true,
+    };
+    const p = await openPayouts({
+      adminListTeacherPayouts: { payouts: [record] },
+      adminTeacherPayoutLessons: { ...lessonsReply, payoutId: record.id, lessons: [lessonsReply.lessons[0]], totals: { ILS: 50000 } },
+    });
+    p.$("#payout-log-table tr").click();
+    await p.settle();
+    expect(p.callsTo("adminTeacherPayoutLessons")[0].data).toEqual({ payoutId: "t-1_2026-10" });
+    expect(p.$("#payout-lessons-title").textContent).toContain("Dana Levi");
+    expect(p.$("#payout-lessons-body").textContent).toContain("Avi");
+  });
+});

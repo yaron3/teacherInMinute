@@ -196,6 +196,8 @@ paid, through the end of a chosen month (default: last month):
   what is owed; a different amount asks first and is logged beside the owed
   amount), the channel, a reference and a note. Only a teacher's latest record
   can be removed, to correct a mistake.
+- Clicking a teacher lists the lessons behind the amount, by month; clicking
+  a log record lists the lessons that payment covered.
 - A teacher with no bank / PayPal / Bit account can be emailed (Hebrew or
   English template, editable) from `payments@moreh-lerega.co.il`. Sends are
   logged in `teacherPayoutNotices`.
@@ -212,7 +214,7 @@ Before it works on a project:
 - [ ] Deploy the functions, staging first:
 
   ```bash
-  npx firebase deploy --only functions:adminTeacherPayoutScan,functions:adminRecordTeacherPayout,functions:adminListTeacherPayouts,functions:adminDeleteTeacherPayout,functions:adminSendPayoutMethodReminder -P staging
+  npx firebase deploy --only functions:adminTeacherPayoutScan,functions:adminRecordTeacherPayout,functions:adminListTeacherPayouts,functions:adminTeacherPayoutLessons,functions:adminDeleteTeacherPayout,functions:adminSendPayoutMethodReminder -P staging
   ```
 
 - [ ] Signing in to the staging project needs the admin account to exist there

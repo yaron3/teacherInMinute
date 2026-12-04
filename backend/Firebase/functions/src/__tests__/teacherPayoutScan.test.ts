@@ -3,6 +3,7 @@ import {
   PayoutLesson,
   PayoutRecordLite,
   anyDateToMs,
+  inPayoutPeriod,
   lessonFromQuestion,
   parsePaidAmounts,
   parsePaidDate,
@@ -232,5 +233,19 @@ describe("admin input", () => {
     expect(anyDateToMs(NOV_1_MS)).toBe(NOV_1_MS);
     expect(anyDateToMs({ _seconds: NOV_1_MS / 1000 })).toBe(NOV_1_MS);
     expect(anyDateToMs("garbage")).toBeNull();
+  });
+});
+
+describe("inPayoutPeriod", () => {
+  it("includes the start, excludes the end", () => {
+    expect(inPayoutPeriod(NOV_1_MS, NOV_1_MS, DEC_1_MS)).toBe(true);
+    expect(inPayoutPeriod(DEC_1_MS - 1, NOV_1_MS, DEC_1_MS)).toBe(true);
+    expect(inPayoutPeriod(DEC_1_MS, NOV_1_MS, DEC_1_MS)).toBe(false);
+    expect(inPayoutPeriod(NOV_1_MS - 1, NOV_1_MS, DEC_1_MS)).toBe(false);
+  });
+
+  it("with no start, takes everything before the end", () => {
+    expect(inPayoutPeriod(0, null, DEC_1_MS)).toBe(true);
+    expect(inPayoutPeriod(DEC_1_MS, null, DEC_1_MS)).toBe(false);
   });
 });

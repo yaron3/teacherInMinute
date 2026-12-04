@@ -273,6 +273,8 @@
   .payout-account .td-mono { font-size: .72rem; }
   .notice-banner { padding: 12px 16px; border-radius: 10px; margin-bottom: 16px; font-size: .8rem; border: 1px solid rgba(245,158,11,.4); background: rgba(245,158,11,.08); color: var(--yellow); }
   .amount-diff { color: var(--yellow); font-size: .7rem; }
+  tr.month-subtotal td { background: var(--card); font-weight: 700; font-size: .75rem; padding-top: 8px; padding-bottom: 8px; }
+  .lesson-text { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted2); font-size: .72rem; }
 </style>
 </head>
 <body>
@@ -1037,6 +1039,17 @@
   </div>
 </div>
 
+<!-- ── Lessons Behind a Payout Modal ── -->
+<div class="modal-overlay" id="payout-lessons-modal">
+  <div class="modal" style="max-width:980px">
+    <div class="modal-head">
+      <h2 id="payout-lessons-title">Lessons</h2>
+      <button class="btn-icon" onclick="closeModal('payout-lessons-modal')">✕</button>
+    </div>
+    <div class="modal-body" id="payout-lessons-body"></div>
+  </div>
+</div>
+
 <!-- ── Payout Account Reminder Modal ── -->
 <div class="modal-overlay" id="payout-email-modal">
   <div class="modal" style="max-width:600px">
@@ -1204,6 +1217,7 @@ const BUSY_LABELS = {
   adminBulkDeleteUsers: "Deleting users", adminSendEmail: "Sending email", adminSendPush: "Sending push",
   adminTeacherPayoutScan: "Scanning unpaid earnings", adminRecordTeacherPayout: "Recording payout",
   adminListTeacherPayouts: "Loading payout log", adminDeleteTeacherPayout: "Removing payout",
+  adminTeacherPayoutLessons: "Loading lessons",
   adminSendPayoutMethodReminder: "Sending email",
 };
 
@@ -3223,10 +3237,10 @@ function renderPayoutScan() {
     ).join("");
     const sortKey = Object.values(t.amounts).reduce((a, b) => a + b, 0);
     const actions = [
-      `<button class="btn-primary btn-sm" onclick="openPayoutModal(${jsArg(t.teacherUid)})">✓ Mark paid</button>`,
-      !t.payoutMethod && t.email ? `<button class="btn-ghost btn-sm" onclick="openPayoutEmail(${jsArg(t.teacherUid)})">✉ Email</button>` : "",
+      `<button class="btn-primary btn-sm" onclick="event.stopPropagation();openPayoutModal(${jsArg(t.teacherUid)})">✓ Mark paid</button>`,
+      !t.payoutMethod && t.email ? `<button class="btn-ghost btn-sm" onclick="event.stopPropagation();openPayoutEmail(${jsArg(t.teacherUid)})">✉ Email</button>` : "",
     ].join(" ");
-    return `<tr>
+    return `<tr class="clickable-row" title="Show the lessons behind this amount" onclick="openOwedLessons(${jsArg(t.teacherUid)})">
       <td>${person(t.name || t.email, t.teacherUid)}<div class="td-mono">${esc(t.email || "no email")}</div>${flags}</td>
       <td data-sort="${t.fromMs ?? ""}">${unpaidSinceHtml(t)}</td>
       <td style="max-width:260px">${months}</td>
@@ -3387,6 +3401,77 @@ async function confirmPayoutEmail() {
   }
 }
 
+/** Lessons now owed to a teacher: what the row's amount is made of. */
+function openOwedLessons(uid) {
+  const t = findPayoutTeacher(uid);
+  if (!t || !payoutScan) return;
+  showPayoutLessons(
+    `${t.name || t.email || uid} — unpaid lessons`,
+    { teacherUid: uid, throughMonth: payoutScan.throughMonth },
+    t.amounts
+  );
+}
+
+/** Lessons a recorded payout covered. */
+function openPaidLessons(payoutId, who) {
+  showPayoutLessons(`${who} — lessons paid`, { payoutId }, null);
+}
+
+async function showPayoutLessons(title, request, expected) {
+  document.getElementById("payout-lessons-title").textContent = title;
+  const body = document.getElementById("payout-lessons-body");
+  body.innerHTML = `<div class="loader">Loading lessons…</div>`;
+  openModal("payout-lessons-modal");
+  try {
+    const r = await call("adminTeacherPayoutLessons", request);
+    body.innerHTML = payoutLessonsHtml(r, expected);
+  } catch (e) {
+    body.innerHTML = `<div class="loader" style="color:var(--red)">${esc(e.message)}</div>`;
+  }
+}
+
+function payoutLessonsHtml(r, expected) {
+  const through = payoutMonthLabel(r.throughMonth, "en-US", "long");
+  const from = r.startMs ? fmtDate(r.startMs) : "the first lesson";
+  // The scan row and this list are counted by the same rule; say so if they
+  // ever disagree (a lesson settled between the scan and this click).
+  const mismatch = expected && !sameAmounts(expected, r.totals)
+    ? `<div class="notice-banner">⚠ These lessons add up to ${esc(amountsText(r.totals))}, the scan showed ${esc(amountsText(expected))} — a lesson may have settled since. Scan again before paying.</div>`
+    : "";
+  const head = `
+    ${mismatch}
+    <div style="display:flex;gap:24px;flex-wrap:wrap;font-size:.85rem;margin-bottom:16px">
+      <div><span style="color:var(--muted2)">Period</span><br><strong>${esc(from)} → end of ${esc(through)}</strong></div>
+      <div><span style="color:var(--muted2)">Lessons</span><br><strong>${r.lessons.length}</strong></div>
+      <div><span style="color:var(--muted2)">Total earned</span><br><strong>${esc(amountsText(r.totals))}</strong></div>
+    </div>`;
+  if (!r.lessons.length) return head + `<div class="loader">No lessons with earnings in this period</div>`;
+
+  // Grouped by month (UTC, as the scan counts them), each with its subtotal.
+  const byMonth = new Map();
+  for (const l of r.lessons) {
+    const m = l.endedAt.slice(0, 7);
+    if (!byMonth.has(m)) byMonth.set(m, []);
+    byMonth.get(m).push(l);
+  }
+  const rows = [...byMonth.entries()].map(([month, lessons]) => {
+    const subtotal = {};
+    lessons.forEach(l => subtotal[l.currency] = (subtotal[l.currency] || 0) + l.earningsCents);
+    return `<tr class="month-subtotal"><td colspan="5">${esc(payoutMonthLabel(month, "en-US", "long"))} · ${lessons.length} lesson${lessons.length === 1 ? "" : "s"}</td><td style="text-align:right">${esc(amountsText(subtotal))}</td></tr>` +
+      lessons.map(l => `<tr>
+        <td style="white-space:nowrap" title="Accepted ${esc(fmtFull(Date.parse(l.acceptedAt)))}">${esc(fmtFull(Date.parse(l.endedAt)))}</td>
+        <td>${esc(l.studentName || "—")}</td>
+        <td><div>${esc(l.topic || "—")}</div>${l.text ? `<div class="lesson-text" title="${esc(l.text)}">${esc(l.text)}</div>` : ""}</td>
+        <td style="white-space:nowrap" title="Billed ${esc(duration(l.durationSeconds))}">${esc(duration(l.lessonSeconds))}</td>
+        <td>${l.studentRating ? "⭐ " + l.studentRating : "—"}</td>
+        <td style="text-align:right;font-weight:600;white-space:nowrap">${esc(amountsText({ [l.currency]: l.earningsCents }))}</td>
+      </tr>`).join("");
+  }).join("");
+  return head + `<div class="table-wrap"><table>
+    <thead><tr><th data-nosort>Ended</th><th data-nosort>Student</th><th data-nosort>Topic / question</th><th data-nosort>Length</th><th data-nosort>Rating</th><th data-nosort style="text-align:right">Earned</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>`;
+}
+
 async function loadPayoutLog() {
   const tb = document.getElementById("payout-log-table");
   try {
@@ -3402,7 +3487,7 @@ async function loadPayoutLog() {
       const diff = sameAmounts(p.amounts, p.computedAmounts) ? ""
         : `<div class="amount-diff">owed ${esc(amountsText(p.computedAmounts))}</div>`;
       const refNote = [p.reference ? `<div class="td-mono">${esc(p.reference)}</div>` : "", p.note ? `<div style="font-size:.75rem">${esc(p.note)}</div>` : ""].join("") || "—";
-      return `<tr>
+      return `<tr class="clickable-row" title="Show the lessons this payment covered" onclick="openPaidLessons(${jsArg(p.id)}, ${jsArg(p.teacherName || p.teacherEmail || p.teacherUid)})">
         <td data-sort="${p.paidAt ?? ""}">${esc(p.paidDate || fmtDate(p.paidAt))}</td>
         <td>${person(p.teacherName || p.teacherEmail, p.teacherUid)}</td>
         <td style="max-width:240px">${months}</td>
@@ -3410,7 +3495,7 @@ async function loadPayoutLog() {
         <td>${badge(PAYOUT_TYPE_LABELS[p.paidVia] || p.paidVia || "—", "blue")}<div class="td-mono" style="margin-top:3px">${esc(p.payoutMethodSummary || "")}</div></td>
         <td>${refNote}</td>
         <td data-sort="${p.recordedAt ?? ""}"><div style="font-size:.75rem">${esc(p.recordedBy || "—")}</div><div style="color:var(--muted);font-size:.7rem">${esc(fmt(p.recordedAt))}</div></td>
-        <td>${p.isLatest ? `<button class="btn-icon" title="Remove this record — its months become owed again" onclick="deletePayout(${jsArg(p.id)}, ${jsArg(p.teacherName || p.teacherEmail || p.teacherUid)})">🗑</button>` : ""}</td>
+        <td>${p.isLatest ? `<button class="btn-icon" title="Remove this record — its months become owed again" onclick="event.stopPropagation();deletePayout(${jsArg(p.id)}, ${jsArg(p.teacherName || p.teacherEmail || p.teacherUid)})">🗑</button>` : ""}</td>
       </tr>`;
     }).join("");
   } catch (e) {
