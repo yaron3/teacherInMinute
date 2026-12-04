@@ -18,6 +18,7 @@ import { ISRAELI_BANKS } from "./israeliBanks";
 import { lookupPayPalAccountEmail, BraintreeNotConfiguredError } from "./braintree";
 import { validateEmail, emailRejectionMessage } from "./emailValidation";
 import { requiresOwnershipVerification } from "./emailOwnership";
+import { INBOX_COLLECTION, PAYOUT_METHOD_REMINDER_INBOX_ID } from "./inboxMessages";
 import {
   TEACHER_PAYOUTS_COLLECTION,
   TeacherVisiblePayout,
@@ -383,6 +384,18 @@ export const teacherEarningsSummary = onCall(async (req) => {
 
 // ─── updateTeacherPayoutMethod ───────────────────────────────────────────────
 
+/** Once a payout method is saved, the bell's "add your payout details"
+ *  reminder (adminSendPayoutMethodReminder) is answered, so it goes. */
+async function clearPayoutMethodReminder(uid: string): Promise<void> {
+  await firestore
+    .collection("users")
+    .doc(uid)
+    .collection(INBOX_COLLECTION)
+    .doc(PAYOUT_METHOD_REMINDER_INBOX_ID)
+    .delete()
+    .catch((err) => logger.error(`[earnings] clearing the payout reminder for ${uid} failed`, err));
+}
+
 /** Sets where the teacher's monthly payout is sent. Validates per method type
  *  (see ./payoutMethod) and replaces the stored method outright, so switching
  *  from, say, Bit to a bank account leaves no stale fields behind. */
@@ -433,6 +446,8 @@ export const updateTeacherPayoutMethod = onCall(async (req) => {
 
   logger.info(`[earnings] payout method updated uid=${uid} type=${method.type}`);
 
+  await clearPayoutMethodReminder(uid);
+
   return { payoutMethod: method, payoutMethodSummary: payoutMethodSummary(method) };
 });
 
@@ -473,6 +488,7 @@ export const verifyPayPalPayoutAccount = onCall(async (req) => {
     // into the old map, leaving a bank account behind after a switch to Bit.
     { mergeFields: ["payoutMethod"] }
   );
+  await clearPayoutMethodReminder(uid);
 
   logger.info(`[earnings] PayPal payout account verified uid=${uid}`);
 

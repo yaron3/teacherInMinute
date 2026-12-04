@@ -194,3 +194,50 @@ export function payoutSentMessage(input: PayoutSentInput): PayoutSentMessage {
     },
   };
 }
+
+// ─── Payout details missing ──────────────────────────────────────────────────
+
+/** One per teacher: a new reminder replaces the last (and shows as unread
+ *  again), and adding a payout method removes it. */
+export const PAYOUT_METHOD_REMINDER_INBOX_ID = "payout-method-reminder";
+
+/** Sent with the admin console's "no payout account" email
+ *  (adminSendPayoutMethodReminder): money is waiting, and where to add the
+ *  details that let it be sent. */
+export function payoutMethodReminderMessage(input: { amounts: Record<string, number>; months: string[] }): PayoutSentMessage {
+  const months = input.months.filter((m) => /^\d{4}-\d{2}$/.test(m)).sort();
+  const [first, last] = [months[0], months[months.length - 1]];
+  const amountEn = moneyText(input.amounts, "en");
+  const amountHe = moneyText(input.amounts, "he");
+  const periodEn = !first ? "" : months.length > 1
+    ? ` from ${monthLabel(first, "en")} to ${monthLabel(last, "en")}`
+    : ` in ${monthLabel(first, "en")}`;
+  const periodHe = !first ? "" : months.length > 1
+    ? ` בחודשים ${monthLabel(first, "he")} – ${monthLabel(last, "he")}`
+    : ` בחודש ${monthLabel(first, "he")}`;
+  const waitingEn = amountEn ? `You have ${amountEn} waiting for your teaching${periodEn}` : "You have earnings waiting";
+  const waitingHe = amountHe ? `מחכים לך ${amountHe} עבור ההוראה${periodHe}` : "מחכה לך תשלום על ההוראה";
+
+  return {
+    inbox: {
+      title: "Add your payout details to get paid",
+      text:
+        `${waitingEn}, but we don't have an account to send it to yet. ` +
+        "Open Settings → Teacher Payout Settings and add a bank account, Bit or PayPal, and we'll send your payment.",
+      titleHe: "הוסף/י פרטי תשלום כדי לקבל את הכסף",
+      textHe:
+        `${waitingHe}, אבל עדיין אין לנו חשבון להעביר אליו את הכסף. ` +
+        "פתח/י הגדרות ← הגדרות תשלום למורה והוסף/י חשבון בנק, Bit או PayPal, ונשלח לך את התשלום.",
+    },
+    push: {
+      en: {
+        title: amountEn ? `${amountEn} is waiting for you` : "A payment is waiting for you",
+        body: "Add a bank account, Bit or PayPal in Settings → Teacher Payout Settings so we can send it.",
+      },
+      he: {
+        title: amountHe ? `${amountHe} מחכים לך` : "מחכה לך תשלום",
+        body: "הוסף/י חשבון בנק, Bit או PayPal בהגדרות ← הגדרות תשלום למורה כדי שנוכל להעביר את הכסף.",
+      },
+    },
+  };
+}

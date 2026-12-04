@@ -20,7 +20,14 @@ import { FieldValue, Timestamp } from "firebase-admin/firestore";
 
 import { assertAdmin, pushTokensOf } from "./admin";
 import { sendAdminPush } from "./fcm";
-import { INBOX_COLLECTION, payoutInboxId, payoutSentMessage } from "./inboxMessages";
+import {
+  INBOX_COLLECTION,
+  PAYOUT_METHOD_REMINDER_INBOX_ID,
+  PayoutSentMessage,
+  payoutInboxId,
+  payoutMethodReminderMessage,
+  payoutSentMessage,
+} from "./inboxMessages";
 import { DEMO_USER_FIELD, readDemoUserUids } from "./demoUsers";
 import { DEFAULT_CURRENCY } from "./pricing";
 import { PayoutMethod, payoutMethodSummary } from "./payoutMethod";
@@ -402,16 +409,10 @@ export const adminRecordTeacherPayout = onCall(async (req) => {
   return { payout: serialize({ ...record, id: ref.id, recordedAt: Date.now() }), notified };
 });
 
-/**
- * Leaves the teacher a message in the app's bell (users/{uid}/incomingMessages,
- * in English and Hebrew) and pushes the same news to their devices, in the
- * language their app runs in. The payout is already recorded, so neither step
- * can undo it: each failure is logged and reported back instead.
- *
- * Sent whatever the teacher's announcements setting, the way a bank tells you
- * about a deposit: it is about their own money, not an announcement.
- */
-async function notifyTeacherOfPayout(params: {
+type InAppResult = { inbox: boolean; devices: number; devicesSent: number };
+
+/** Tells the teacher a payout went out (adminRecordTeacherPayout). */
+function notifyTeacherOfPayout(params: {
   teacherUid: string;
   payoutId: string;
   userDoc: Record<string, unknown>;
@@ -420,9 +421,36 @@ async function notifyTeacherOfPayout(params: {
   throughMonth: string;
   paidDate: string;
   method: PayoutMethod | null;
-}): Promise<{ inbox: boolean; devices: number; devicesSent: number }> {
-  const { teacherUid, payoutId, userDoc } = params;
-  const message = payoutSentMessage(params);
+}): Promise<InAppResult> {
+  return notifyTeacherInApp({
+    teacherUid: params.teacherUid,
+    userDoc: params.userDoc,
+    inboxId: payoutInboxId(params.payoutId),
+    message: payoutSentMessage(params),
+    fields: { kind: "payoutSent", payoutId: params.payoutId },
+  });
+}
+
+/**
+ * Leaves the teacher a message in the app's bell (users/{uid}/incomingMessages,
+ * in English and Hebrew) and pushes the same news to their devices, in the
+ * language their app runs in. Whatever prompted it (a payout recorded, an
+ * email sent) has already happened, so neither step can undo it: each failure
+ * is logged and reported back instead.
+ *
+ * Sent whatever the teacher's announcements setting, the way a bank tells you
+ * about a deposit: it is about their own money, not an announcement.
+ */
+async function notifyTeacherInApp(params: {
+  teacherUid: string;
+  userDoc: Record<string, unknown>;
+  /** Fixed per subject, so sending again replaces the message (unread again). */
+  inboxId: string;
+  message: PayoutSentMessage;
+  /** `kind` and ids stored with the message; also the push's data. */
+  fields: Record<string, string>;
+}): Promise<InAppResult> {
+  const { teacherUid, userDoc, inboxId, message, fields } = params;
 
   let inbox = false;
   try {
@@ -430,11 +458,11 @@ async function notifyTeacherOfPayout(params: {
       .collection("users")
       .doc(teacherUid)
       .collection(INBOX_COLLECTION)
-      .doc(payoutInboxId(payoutId))
-      .set({ ...message.inbox, kind: "payoutSent", payoutId, createdAt: Timestamp.now() });
+      .doc(inboxId)
+      .set({ ...message.inbox, ...fields, createdAt: Timestamp.now() });
     inbox = true;
   } catch (err) {
-    logger.error(`[payouts] inbox message for ${payoutId} failed`, err);
+    logger.error(`[payouts] inbox message ${inboxId} for ${teacherUid} failed`, err);
   }
 
   let devices = 0;
@@ -443,13 +471,13 @@ async function notifyTeacherOfPayout(params: {
     const tokens = await pushTokensOf(teacherUid);
     devices = tokens.length;
     const push = message.push[teacherLanguage(userDoc)];
-    const result = await sendAdminPush({ tokens, title: push.title, body: push.body, data: { kind: "payout_sent", payoutId } });
+    const result = await sendAdminPush({ tokens, title: push.title, body: push.body, data: fields });
     devicesSent = result.sent;
   } catch (err) {
-    logger.error(`[payouts] push for ${payoutId} failed`, err);
+    logger.error(`[payouts] push ${inboxId} for ${teacherUid} failed`, err);
   }
 
-  logger.info(`[payouts] teacher notified payout=${payoutId} inbox=${inbox} push=${devicesSent}/${devices}`);
+  logger.info(`[payouts] teacher notified in app teacher=${teacherUid} message=${inboxId} inbox=${inbox} push=${devicesSent}/${devices}`);
   return { inbox, devices, devicesSent };
 }
 
@@ -716,6 +744,9 @@ export const adminListPayoutNotices = onCall(async (req) => {
         // Reminders logged before attempts were recorded were all sent.
         status: n.status === "failed" ? "failed" : "sent",
         error: text(n.error) || null,
+        // What reached the app with it: { inbox, devices, devicesSent }, or
+        // null when it was not sent there (older reminders, or unticked).
+        inApp: n.inApp && typeof n.inApp === "object" ? (n.inApp as InAppResult) : null,
       };
     })
     .sort((a, b) => (b.sentAt ?? 0) - (a.sentAt ?? 0))
@@ -802,8 +833,24 @@ export const adminSendPayoutMethodReminder = onCall(async (req) => {
   }
   if (!messageId) throw new HttpsError("failed-precondition", "Payments email is not configured");
 
-  const ref = await log.add({ ...notice, status: "sent", messageId });
+  // The same news in the app — a 🔔 message and a push — unless the admin
+  // unticked it. Sent once the email has gone, so a failed send that the
+  // admin retries does not push the teacher twice.
+  const months = Array.isArray(data.months)
+    ? data.months.filter((m): m is string => typeof m === "string" && /^\d{4}-\d{2}$/.test(m)).slice(0, 120)
+    : [];
+  const inApp = data.notifyInApp === false
+    ? null
+    : await notifyTeacherInApp({
+        teacherUid,
+        userDoc: (userSnap.data() ?? {}) as Record<string, unknown>,
+        inboxId: PAYOUT_METHOD_REMINDER_INBOX_ID,
+        message: payoutMethodReminderMessage({ amounts: notice.amounts, months }),
+        fields: { kind: "payoutMethodReminder" },
+      });
+
+  const ref = await log.add({ ...notice, status: "sent", messageId, inApp });
 
   logger.info(`[payouts] payout-method reminder sent teacher=${teacherUid} by=${notice.sentBy} notice=${ref.id}`);
-  return { sentAt: notice.sentAt.toMillis(), to, noticeId: ref.id };
+  return { sentAt: notice.sentAt.toMillis(), to, noticeId: ref.id, inApp };
 });

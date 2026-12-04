@@ -1957,6 +1957,42 @@ describe("Teacher Payouts — reminder email log", () => {
     expect(p.$("#payout-notice-body").textContent).toContain("SMTP 535");
   });
 
+  it("also tells the teacher in the app by default, with the months owed", async () => {
+    const p = await openPayouts({
+      adminSendPayoutMethodReminder: { sentAt: Date.now(), to: "dana@example.com", inApp: { inbox: true, devices: 1, devicesSent: 1 } },
+    });
+    p.button("#payouts-table tr:nth-child(1)", "✉ Email").click();
+    await p.settle();
+    expect((p.$("#payout-email-in-app") as HTMLInputElement).checked).toBe(true);
+    p.button("#payout-email-modal", "✉ Send").click();
+    await p.settle();
+    const [sent] = p.callsTo("adminSendPayoutMethodReminder");
+    expect(sent.data.notifyInApp).toBe(true);
+    expect(sent.data.months).toEqual(["2026-10", "2026-11"]);
+    expect(p.$("#toast").textContent).toContain("🔔 message sent · push to 1 device");
+  });
+
+  it("can send the email alone", async () => {
+    const p = await openPayouts({ adminSendPayoutMethodReminder: { sentAt: Date.now(), to: "dana@example.com", inApp: null } });
+    p.button("#payouts-table tr:nth-child(1)", "✉ Email").click();
+    await p.settle();
+    (p.$("#payout-email-in-app") as HTMLInputElement).checked = false;
+    p.button("#payout-email-modal", "✉ Send").click();
+    await p.settle();
+    expect(p.callsTo("adminSendPayoutMethodReminder")[0].data.notifyInApp).toBe(false);
+    expect(p.$("#toast").textContent).toBe("Email sent to dana@example.com");
+  });
+
+  it("shows in the log what reached the app", async () => {
+    const p = await openPayouts({
+      adminListPayoutNotices: { notices: [notice("n1", { inApp: { inbox: true, devices: 0, devicesSent: 0 } }), notice("n0")] },
+    });
+    const rows = p.$$("#payout-notices-table tr");
+    expect(rows[0].textContent).toContain("🔔 message sent · no device for push");
+    rows[1].click();
+    expect(p.$("#payout-notice-body").textContent).toContain("In the appnot sent");
+  });
+
   it("says so when none were sent", async () => {
     const p = await openPayouts();
     expect(p.$("#payout-notices-table").textContent).toContain("No reminder emails sent yet");

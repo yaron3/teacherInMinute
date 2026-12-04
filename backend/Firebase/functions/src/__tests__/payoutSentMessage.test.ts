@@ -1,4 +1,9 @@
-import { payoutInboxId, payoutSentMessage } from "../inboxMessages";
+import {
+  PAYOUT_METHOD_REMINDER_INBOX_ID,
+  payoutInboxId,
+  payoutMethodReminderMessage,
+  payoutSentMessage,
+} from "../inboxMessages";
 
 describe("payout sent message", () => {
   const bank = {
@@ -40,5 +45,37 @@ describe("payout sent message", () => {
 
   it("has one inbox id per payout", () => {
     expect(payoutInboxId("t-1_2026-11")).toBe("payout-t-1_2026-11");
+  });
+});
+
+describe("payout details reminder message", () => {
+  it("says how much is waiting, for which months, and where to add the details", () => {
+    const m = payoutMethodReminderMessage({ amounts: { ILS: 84250 }, months: ["2026-11", "2026-10"] });
+    expect(m.inbox.title).toBe("Add your payout details to get paid");
+    expect(m.inbox.text).toBe(
+      "You have ₪842.50 waiting for your teaching from October 2026 to November 2026, but we don't have an account to send it to yet. " +
+        "Open Settings → Teacher Payout Settings and add a bank account, Bit or PayPal, and we'll send your payment."
+    );
+    expect(m.inbox.textHe).toContain("842.50");
+    expect(m.inbox.textHe).toContain("בחודשים אוקטובר 2026 – נובמבר 2026");
+    expect(m.inbox.textHe).toContain("הגדרות תשלום למורה");
+    expect(m.push.en).toEqual({
+      title: "₪842.50 is waiting for you",
+      body: "Add a bank account, Bit or PayPal in Settings → Teacher Payout Settings so we can send it.",
+    });
+    expect(m.push.he.title).toContain("מחכים לך");
+  });
+
+  it("reads well with one month, or with nothing known", () => {
+    expect(payoutMethodReminderMessage({ amounts: { ILS: 12000 }, months: ["2026-11"] }).inbox.text)
+      .toContain("You have ₪120.00 waiting for your teaching in November 2026, but");
+    const bare = payoutMethodReminderMessage({ amounts: {}, months: [] });
+    expect(bare.inbox.text).toMatch(/^You have earnings waiting, but/);
+    expect(bare.push.en.title).toBe("A payment is waiting for you");
+    expect(bare.push.he.title).toBe("מחכה לך תשלום");
+  });
+
+  it("has one fixed inbox id, so a new reminder replaces the last", () => {
+    expect(PAYOUT_METHOD_REMINDER_INBOX_ID).toBe("payout-method-reminder");
   });
 });

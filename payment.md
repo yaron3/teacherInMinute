@@ -227,6 +227,12 @@ paid, through the end of a chosen month (default: last month):
   sent; the Email dialog shows what that teacher was already sent; the row
   says how many reminders went out and when the last one did
   (`adminListPayoutNotices`).
+  With the email, unless "Also tell them in the app" is unticked, the teacher
+  gets a 🔔 message (`incomingMessages/payout-method-reminder`, English and
+  Hebrew; a new reminder replaces the last) and a push in their app language:
+  how much is waiting, for which months, and to add a bank account, Bit or
+  PayPal in Settings → Teacher Payout Settings. Saving a payout method in the
+  app removes that message. The reminder log records what reached the app.
 
 - **The teacher sees it in the app.** `teacherEarningsSummary` returns the
   teacher's recorded payouts (date, amount, months, where it went; never the

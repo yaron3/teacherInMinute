@@ -1106,6 +1106,10 @@
       </div>
       <div class="form-group"><label>Subject</label><input id="payout-email-subject" maxlength="200"></div>
       <div class="form-group"><label>Message</label><textarea id="payout-email-text" rows="14" maxlength="10000"></textarea></div>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-size:.85rem;color:var(--text);margin-bottom:14px">
+        <input type="checkbox" id="payout-email-in-app" checked style="width:auto;margin-top:3px">
+        <span>Also tell them in the app<br><span style="font-size:.75rem;color:var(--muted2)">A message in the app's 🔔 and a push notification, in their language, saying how much is waiting and where to add their details.</span></span>
+      </label>
       <div id="payout-email-history"></div>
     </div>
     <div class="modal-foot">
@@ -3431,13 +3435,16 @@ async function confirmRecordPayout() {
   }
 }
 
-/** What reached the teacher about a recorded payout, for the toast. */
-function payoutNotifiedText(n) {
-  if (!n) return "";
+/** What reached the teacher's app ({ inbox, devices, devicesSent }), in words. */
+function inAppText(n) {
   const parts = [n.inbox ? "🔔 message sent" : "🔔 message failed"];
   if (n.devicesSent) parts.push(`push to ${n.devicesSent} device${n.devicesSent === 1 ? "" : "s"}`);
   else parts.push(n.devices ? "push not delivered" : "no device for push");
-  return ` · ${parts.join(" · ")}`;
+  return parts.join(" · ");
+}
+/** The same, appended to a toast; nothing when the app was not told. */
+function payoutNotifiedText(n) {
+  return n ? ` · ${inAppText(n)}` : "";
 }
 
 /** The reminder, in the teacher's language, naming the amount and months owed. */
@@ -3511,6 +3518,7 @@ function openPayoutEmail(uid) {
   document.getElementById("payout-email-to").textContent =
     `${t.name ? t.name + " — " : ""}${t.email}${t.contactEmail ? " (contact email)" : ""}`;
   setPayoutEmailLang(t.language === "he" ? "he" : "en");
+  document.getElementById("payout-email-in-app").checked = true;
   loadPayoutEmailHistory(t.teacherUid);
   openModal("payout-email-modal");
 }
@@ -3547,9 +3555,11 @@ async function confirmPayoutEmail() {
       subject: document.getElementById("payout-email-subject").value,
       text: document.getElementById("payout-email-text").value,
       amounts: t.amounts,
+      months: (t.months || []).map(m => m.monthId),
+      notifyInApp: document.getElementById("payout-email-in-app").checked,
     });
     closeModal("payout-email-modal");
-    showToast(`Email sent to ${r.to}`);
+    showToast(`Email sent to ${r.to}${payoutNotifiedText(r.inApp)}`);
     t.lastNoticeAt = r.sentAt;
     t.noticeCount = (t.noticeCount || 0) + 1;
     renderPayoutScan();
@@ -4039,7 +4049,7 @@ async function loadPayoutNotices() {
         <td data-sort="${n.sentAt ?? ""}" style="white-space:nowrap" title="${esc(fmtFull(n.sentAt))}">${esc(fmt(n.sentAt))}<div style="color:var(--muted);font-size:.7rem">${esc(ago(n.sentAt))}</div></td>
         <td>${person(n.teacherName, n.teacherUid)}</td>
         <td class="td-mono">${esc(n.to)}</td>
-        <td dir="auto" style="max-width:280px">${esc(n.subject)}${n.status === "failed" ? `<div style="margin-top:3px">${noticeStatusHtml(n)}</div>` : ""}</td>
+        <td dir="auto" style="max-width:280px">${esc(n.subject)}${n.status === "failed" ? `<div style="margin-top:3px">${noticeStatusHtml(n)}</div>` : ""}${n.inApp ? `<div style="color:var(--muted);font-size:.7rem;margin-top:3px" dir="ltr">${esc(inAppText(n.inApp))}</div>` : ""}</td>
         <td style="white-space:nowrap">${esc(amountsText(n.amounts))}</td>
         <td style="font-size:.75rem">${esc(n.sentBy || "—")}</td>
       </tr>`).join("");
@@ -4060,6 +4070,7 @@ function openPayoutNotice(id) {
     ${row("From", esc(n.from))}
     ${row("To", `<span class="td-mono">${esc(n.to)}</span>`)}
     ${row("Owed then", esc(amountsText(n.amounts)))}
+    ${row("In the app", esc(n.inApp ? inAppText(n.inApp) : "not sent"))}
     ${row("Subject", `<span dir="auto">${esc(n.subject)}</span>`)}
     <div dir="auto" style="margin-top:14px;padding:14px;background:var(--card);border:1px solid var(--border);border-radius:8px;white-space:pre-wrap;font-size:.85rem;line-height:1.5">${esc(n.text)}</div>`;
   openModal("payout-notice-modal");
