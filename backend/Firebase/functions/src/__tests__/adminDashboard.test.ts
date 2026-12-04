@@ -1695,7 +1695,7 @@ describe("Teacher Payouts — transfer summary", () => {
 
     const lines = csv.replace(/^﻿/, "").split("\n");
     expect(lines[0]).toContain("Account number");
-    expect(lines.find((l) => l.includes("Noa Cohen"))).toContain("Ready,bank,Noa Cohen,noa@example.com,Bank Hapoalim,12,532,123456,Noa Cohen,,,120.00,ILS,45,8,2026-11");
+    expect(lines.find((l) => l.includes("Noa Cohen"))).toContain("Ready,Bank,Noa Cohen,noa@example.com,Bank Hapoalim,12,532,123456,Noa Cohen,,,120.00,ILS,45,8,2026-11");
     expect(lines.find((l) => l.includes("Dana Levi"))).toContain("Waiting for details");
     expect(lines.find((l) => l.includes("HYPERLINK"))).toContain(`"'=HYPERLINK(""x"")"`);
   });
@@ -1970,5 +1970,86 @@ describe("Teacher Payouts — reminder email log", () => {
     await p.settle();
     expect(p.callsTo("adminListPayoutNotices").filter((c) => !c.data.teacherUid)).toHaveLength(2);
     expect(p.$("#payout-email-modal").classList.contains("open")).toBe(true);
+  });
+});
+
+describe("Teacher Payouts — transfer summary in Hebrew", () => {
+  const bank = { type: "bank", bankCode: "12", bankName: "Bank Hapoalim", branchNumber: "532", accountNumber: "123456", accountHolderName: "נועה כהן" };
+  const scan = () => payoutScanResult([
+    owedTeacher(), // no account, ₪842.50, 263 min, Oct–Nov 2026
+    owedTeacher({
+      teacherUid: "t-2", name: "נועה כהן", email: "noa@example.com", amounts: { ILS: 12000 }, minutes: 45, lessonCount: 8,
+      months: [{ monthId: "2026-11", amounts: { ILS: 12000 }, lessonCount: 8, minutes: 45 }], payoutMethod: bank,
+    }),
+  ]);
+
+  async function openHebrewSummary() {
+    const p = await openPayouts({ adminTeacherPayoutScan: scan() });
+    p.$("#payout-summary-btn").click();
+    p.$('#payout-summary-lang [data-lang="he"]').click();
+    return p;
+  }
+
+  it("switches the view to Hebrew, right to left, with Hebrew bank names", async () => {
+    const p = await openHebrewSummary();
+    const body = p.$("#payout-summary-body");
+    expect(body.dir).toBe("rtl");
+    expect(p.$("#payout-summary-title").textContent).toBe("סיכום העברות — עד סוף נובמבר 2026");
+    expect(p.$("#payout-summary-copy").textContent).toBe("⧉ העתקה כטקסט");
+    const text = body.textContent!;
+    expect(text).toContain("מוכן להעברה");
+    expect(text).toContain("ממתין לפרטי תשלום");
+    expect(text).toContain("העברות בנקאיות");
+    expect(text).toContain("בנק הפועלים");
+    expect(text).toContain("סניף 532");
+    expect(text).toContain("חשבון 123456");
+    expect(text).toContain("בעל החשבון: נועה כהן");
+    expect(text).toContain("45 דק׳");
+    expect(text).toContain("842.50");
+    expect(text).not.toContain("Bank Hapoalim");
+    expect(p.$('#payout-summary-lang [data-lang="he"]').classList.contains("active")).toBe(true);
+  });
+
+  it("copies the text in Hebrew", async () => {
+    const p = await openHebrewSummary();
+    const text: string = p.window.payoutSummaryText();
+    expect(text.split("\n")[0]).toBe("תשלומים למורים עד סוף נובמבר 2026");
+    expect(text).toContain("מוכן להעברה:");
+    expect(text).toContain("בנק הפועלים (12) · סניף 532 · חשבון 123456 · נועה כהן — 45 דק׳");
+    expect(text).toContain("ממתין לפרטי תשלום —");
+    expect(text).toContain("- Dana Levi (dana@example.com)");
+  });
+
+  it("exports the CSV with Hebrew headers and values", async () => {
+    const p = await openHebrewSummary();
+    let csv = "";
+    let fileName = "";
+    p.window.Blob = class { constructor(parts: string[]) { csv = parts.join(""); } };
+    p.window.URL.createObjectURL = () => "blob:x";
+    p.window.URL.revokeObjectURL = () => undefined;
+    p.window.HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) { fileName = this.download; };
+    p.window.downloadPayoutSummaryCsv();
+
+    const lines = csv.replace(/^﻿/, "").split("\n");
+    expect(lines[0]).toBe("סטטוס,אמצעי תשלום,שם,מייל,בנק,קוד בנק,סניף,מספר חשבון,בעל החשבון,מייל PayPal,טלפון Bit,סכום,מטבע,דקות,שיעורים,חודשים,מזהה מורה");
+    expect(lines.find((l) => l.includes("noa@example.com"))).toContain("מוכן,בנק,נועה כהן,noa@example.com,בנק הפועלים,12,532,123456,נועה כהן,,,120.00,ILS,45,8,2026-11");
+    expect(lines.find((l) => l.includes("Dana Levi"))).toContain("ממתין לפרטים");
+    expect(fileName).toMatch(/-he\.csv$/);
+  });
+
+  it("remembers the choice, and switches back to English", async () => {
+    const p = await openHebrewSummary();
+    expect(p.window.localStorage.getItem("timAdmin.summaryLang")).toBe("he");
+    p.$('#payout-summary-lang [data-lang="en"]').click();
+    expect(p.$("#payout-summary-body").dir).toBe("ltr");
+    expect(p.$("#payout-summary-body").textContent).toContain("Bank Hapoalim");
+    expect(p.window.localStorage.getItem("timAdmin.summaryLang")).toBe("en");
+  });
+
+  it("knows every bank's Hebrew name the app offers", async () => {
+    const { ISRAELI_BANKS } = await import("../israeliBanks");
+    const p = await openPayouts();
+    const names = p.window.eval("BANK_NAMES_HE");
+    expect(names).toEqual(Object.fromEntries(ISRAELI_BANKS.map((b) => [b.code, b.nameHe])));
   });
 });

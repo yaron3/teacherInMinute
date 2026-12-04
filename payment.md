@@ -215,6 +215,9 @@ paid, through the end of a chosen month (default: last month):
   PayPal, Bit) each teacher's transfer details, amount, minutes taught and
   months, with a ✓ Paid button per row; and, apart, the money waiting for
   teachers to add an account. Copy it as text or download it as CSV.
+  **English / עברית** at the top switches the summary, its copied text and
+  the CSV (headers, status, method, Hebrew bank names) to Hebrew, right to
+  left; the console remembers the choice.
 - A teacher with no bank / PayPal / Bit account can be emailed (Hebrew or
   English template, editable) from `payments@moreh-lerega.co.il`. Every
   attempt is logged in `teacherPayoutNotices`: teacher, to, from, subject,

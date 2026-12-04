@@ -1027,7 +1027,11 @@
     <div class="modal-head">
       <h2 id="payout-summary-title">Transfer summary</h2>
       <div style="display:flex;gap:8px;align-items:center">
-        <button class="btn-ghost btn-sm" onclick="copyPayoutSummary()">⧉ Copy as text</button>
+        <div class="filter-tabs" id="payout-summary-lang" style="margin:0" title="Language of the summary, its copied text and CSV">
+          <div class="filter-tab" data-lang="en" onclick="setPayoutSummaryLang('en')">English</div>
+          <div class="filter-tab" data-lang="he" onclick="setPayoutSummaryLang('he')">עברית</div>
+        </div>
+        <button class="btn-ghost btn-sm" id="payout-summary-copy" onclick="copyPayoutSummary()">⧉ Copy as text</button>
         <button class="btn-ghost btn-sm" onclick="downloadPayoutSummaryCsv()">⬇ CSV</button>
         <button class="btn-icon" onclick="closeModal('payout-summary-modal')">✕</button>
       </div>
@@ -3699,17 +3703,102 @@ async function refreshAfterApprovalChange() {
 // payout account grouped by channel with the details each transfer needs, and
 // those without one, whose money waits until they add it. Built from the scan
 // already loaded, so it always matches the table.
-const SUMMARY_CHANNELS = [
-  ["bank", "🏦 Bank transfers"],
-  ["paypal", "PayPal"],
-  ["bit", "Bit"],
-];
+const SUMMARY_CHANNELS = ["bank", "paypal", "bit"];
+
+// The summary's own language — it is often passed on (to a bookkeeper, to
+// whoever makes the transfers), so it can be English or Hebrew independently
+// of the rest of the console. The on-screen view, the copied text and the CSV
+// all follow it.
+const SUMMARY_I18N = {
+  en: {
+    locale: "en-US", dir: "ltr",
+    title: through => `Transfer summary — through ${through}`,
+    copy: "⧉ Copy as text",
+    ready: "Ready to transfer", waiting: "Waiting for payout details", total: "Total owed",
+    teachers: n => `${n} teacher${n === 1 ? "" : "s"}`,
+    minTaught: n => `${n} min taught`,
+    paidOnce: "paid once they add an account",
+    throughSub: through => `through ${through}`,
+    channels: { bank: "🏦 Bank transfers", paypal: "PayPal", bit: "Bit" },
+    methods: { bank: "Bank", paypal: "PayPal", bit: "Bit" },
+    waitingTitle: "⏳ Waiting for payout details",
+    headReady: ["Teacher", "Transfer to", "Amount", "Taught", "For months", ""],
+    headWaiting: ["Teacher", "Waiting", "Taught", "For months", "Reminded", ""],
+    min: n => `${n} min`, lessons: n => `${n} lessons`, months: n => `${n} months`,
+    branch: "Branch", account: "Account", holder: "Holder",
+    verified: "✓ verified", unverified: "unverified",
+    noneReady: "No teacher with a payout account is owed anything",
+    never: "never", noEmail: "no email",
+    reminded: ms => `✉ ${ago(ms)}`,
+    paidBtn: "✓ Paid", emailBtn: "✉ Email", copyDetails: "Copy the transfer details",
+    flags: { demo: "demo", disabled: "disabled", deleted: "deleted" },
+    textTitle: through => `Teacher payouts through ${through}`,
+    csvHeader: ["Status", "Method", "Name", "Email", "Bank", "Bank code", "Branch", "Account number", "Account holder",
+      "PayPal email", "Bit phone", "Amount", "Currency", "Minutes", "Lessons", "Months", "Teacher UID"],
+    statusReady: "Ready", statusWaiting: "Waiting for details",
+  },
+  he: {
+    locale: "he-IL", dir: "rtl",
+    title: through => `סיכום העברות — עד סוף ${through}`,
+    copy: "⧉ העתקה כטקסט",
+    ready: "מוכן להעברה", waiting: "ממתין לפרטי תשלום", total: "סה״כ לתשלום",
+    teachers: n => n === 1 ? "מורה אחד" : `${n} מורים`,
+    minTaught: n => `${n} דק׳ הוראה`,
+    paidOnce: "ישולם אחרי שיוסיפו אמצעי תשלום",
+    throughSub: through => `עד סוף ${through}`,
+    channels: { bank: "🏦 העברות בנקאיות", paypal: "PayPal", bit: "Bit" },
+    methods: { bank: "בנק", paypal: "PayPal", bit: "Bit" },
+    waitingTitle: "⏳ ממתינים לפרטי תשלום",
+    headReady: ["מורה", "להעביר אל", "סכום", "הוראה", "עבור חודשים", ""],
+    headWaiting: ["מורה", "ממתין", "הוראה", "עבור חודשים", "תזכורת", ""],
+    min: n => `${n} דק׳`, lessons: n => `${n} שיעורים`, months: n => `${n} חודשים`,
+    branch: "סניף", account: "חשבון", holder: "בעל החשבון",
+    verified: "✓ מאומת", unverified: "לא מאומת",
+    noneReady: "אין מורה עם אמצעי תשלום שמגיע לו תשלום",
+    never: "לא נשלחה", noEmail: "אין מייל",
+    reminded: ms => `✉ ${new Date(ms).toLocaleDateString("he-IL")}`,
+    paidBtn: "✓ שולם", emailBtn: "✉ מייל", copyDetails: "העתקת פרטי ההעברה",
+    flags: { demo: "דמו", disabled: "מושבת", deleted: "נמחק" },
+    textTitle: through => `תשלומים למורים עד סוף ${through}`,
+    csvHeader: ["סטטוס", "אמצעי תשלום", "שם", "מייל", "בנק", "קוד בנק", "סניף", "מספר חשבון", "בעל החשבון",
+      "מייל PayPal", "טלפון Bit", "סכום", "מטבע", "דקות", "שיעורים", "חודשים", "מזהה מורה"],
+    statusReady: "מוכן", statusWaiting: "ממתין לפרטים",
+  },
+};
+
+// Hebrew bank names by code. The app stores the English name; this is the
+// nameHe column of functions/src/israeliBanks.ts (a test keeps the two equal).
+const BANK_NAMES_HE = {
+  "04": "בנק יהב", "09": "בנק הדואר", "10": "בנק לאומי", "11": "בנק דיסקונט", "12": "בנק הפועלים",
+  "13": "בנק אגוד", "14": "בנק אוצר החייל", "17": "בנק מרכנתיל דיסקונט", "18": "וואן זירו",
+  "20": "בנק מזרחי טפחות", "26": "יובנק", "31": "הבנק הבינלאומי הראשון", "34": "הבנק הערבי הישראלי",
+  "46": "בנק מסד", "52": "בנק פאג\"י", "54": "בנק ירושלים",
+};
+
+let payoutSummaryLang = (() => {
+  try { return localStorage.getItem("timAdmin.summaryLang") === "he" ? "he" : "en"; } catch { return "en"; }
+})();
+function summaryText() { return SUMMARY_I18N[payoutSummaryLang]; }
+
+function setPayoutSummaryLang(lang) {
+  payoutSummaryLang = lang === "he" ? "he" : "en";
+  try { localStorage.setItem("timAdmin.summaryLang", payoutSummaryLang); } catch { /* file:// */ }
+  if (payoutScan) renderPayoutSummary();
+}
+
+function summaryBankName(m) {
+  if (payoutSummaryLang !== "he") return m.bankName;
+  const code = String(m.bankCode ?? "").trim();
+  return BANK_NAMES_HE[code] || BANK_NAMES_HE[code.padStart(2, "0")] || m.bankName;
+}
+function summaryAmounts(amounts) { return amountsText(amounts, summaryText().locale); }
 
 /** "Nov 2026", "Oct 2026, Nov 2026", or "Jul 2026 – Nov 2026 (5 months)". */
-function summaryMonths(t, locale = "en-US") {
+function summaryMonths(t) {
+  const L = summaryText();
   const ids = t.months.map(m => m.monthId);
-  if (ids.length <= 3) return ids.map(id => payoutMonthLabel(id, locale)).join(", ");
-  return `${payoutMonthLabel(ids[0], locale)} – ${payoutMonthLabel(ids[ids.length - 1], locale)} (${ids.length} months)`;
+  if (ids.length <= 3) return ids.map(id => payoutMonthLabel(id, L.locale)).join(", ");
+  return `${payoutMonthLabel(ids[0], L.locale)} – ${payoutMonthLabel(ids[ids.length - 1], L.locale)} (${L.months(ids.length)})`;
 }
 
 function sumAmounts(teachers) {
@@ -3720,32 +3809,35 @@ function sumAmounts(teachers) {
 
 function payoutSummaryGroups() {
   const teachers = payoutScan?.teachers || [];
-  const ready = Object.fromEntries(SUMMARY_CHANNELS.map(([type]) => [type, teachers.filter(t => t.payoutMethod?.type === type)]));
+  const ready = Object.fromEntries(SUMMARY_CHANNELS.map(type => [type, teachers.filter(t => t.payoutMethod?.type === type)]));
   const waiting = teachers.filter(t => !t.payoutMethod);
   return { ready, readyAll: Object.values(ready).flat(), waiting };
 }
 
 /** The transfer details as plain text — one line per field, ready to copy. */
 function transferDetailsText(m) {
-  if (m.type === "bank") return `${m.bankName} (${m.bankCode}) · Branch ${m.branchNumber} · Account ${m.accountNumber} · ${m.accountHolderName}`;
-  if (m.type === "paypal") return `${m.email}${m.verified ? "" : " (unverified)"}`;
+  const L = summaryText();
+  if (m.type === "bank") return `${summaryBankName(m)} (${m.bankCode}) · ${L.branch} ${m.branchNumber} · ${L.account} ${m.accountNumber} · ${m.accountHolderName}`;
+  if (m.type === "paypal") return `${m.email}${m.verified ? "" : ` (${L.unverified})`}`;
   if (m.type === "bit") return m.phone;
   return "";
 }
 
 function transferDetailsHtml(m) {
+  const L = summaryText();
   if (m.type === "bank") {
-    return `<div>${esc(m.bankName)} <span class="td-mono">(${esc(m.bankCode)})</span></div>
-      <div class="td-mono">Branch <strong>${esc(m.branchNumber)}</strong> · Account <strong>${esc(m.accountNumber)}</strong></div>
-      <div>Holder: <strong>${esc(m.accountHolderName)}</strong></div>`;
+    return `<div>${esc(summaryBankName(m))} <span class="td-mono">(${esc(m.bankCode)})</span></div>
+      <div class="td-mono">${L.branch} <strong>${esc(m.branchNumber)}</strong> · ${L.account} <strong>${esc(m.accountNumber)}</strong></div>
+      <div>${L.holder}: <strong>${esc(m.accountHolderName)}</strong></div>`;
   }
-  if (m.type === "paypal") return `<div class="td-mono">${esc(m.email)}</div>${m.verified ? badge("✓ verified", "green") : badge("unverified", "yellow")}`;
+  if (m.type === "paypal") return `<div class="td-mono">${esc(m.email)}</div>${m.verified ? badge(L.verified, "green") : badge(L.unverified, "yellow")}`;
   if (m.type === "bit") return `<div class="td-mono">${esc(m.phone)}</div>`;
   return "—";
 }
 
 function teacherFlags(t) {
-  return [t.isDemoUser ? badge("demo", "purple") : "", t.accountDisabled ? badge("disabled", "red") : "", t.accountDeleted ? badge("deleted", "red") : ""].join(" ");
+  const f = summaryText().flags;
+  return [t.isDemoUser ? badge(f.demo, "purple") : "", t.accountDisabled ? badge(f.disabled, "red") : "", t.accountDeleted ? badge(f.deleted, "red") : ""].join(" ");
 }
 
 function openPayoutSummary() {
@@ -3755,66 +3847,75 @@ function openPayoutSummary() {
 }
 
 function renderPayoutSummary() {
+  const L = summaryText();
   const { ready, readyAll, waiting } = payoutSummaryGroups();
-  const through = payoutMonthLabel(payoutScan.throughMonth, "en-US", "long");
+  const through = payoutMonthLabel(payoutScan.throughMonth, L.locale, "long");
   const minutes = list => list.reduce((s, t) => s + t.minutes, 0);
 
   const totals = `
     <div class="stat-grid" style="margin-bottom:18px">
-      <div class="stat-card stat-green"><div class="stat-label">Ready to transfer</div><div class="stat-value" style="font-size:1.1rem">${esc(amountsText(sumAmounts(readyAll)))}</div><div class="stat-sub">${readyAll.length} teacher${readyAll.length === 1 ? "" : "s"} · ${minutes(readyAll)} min taught</div></div>
-      <div class="stat-card ${waiting.length ? "stat-red" : "stat-green"}"><div class="stat-label">Waiting for payout details</div><div class="stat-value" style="font-size:1.1rem">${esc(amountsText(sumAmounts(waiting)))}</div><div class="stat-sub">${waiting.length} teacher${waiting.length === 1 ? "" : "s"} · paid once they add an account</div></div>
-      <div class="stat-card stat-blue"><div class="stat-label">Total owed</div><div class="stat-value" style="font-size:1.1rem">${esc(amountsText(sumAmounts([...readyAll, ...waiting])))}</div><div class="stat-sub">through ${esc(through)}</div></div>
+      <div class="stat-card stat-green"><div class="stat-label">${L.ready}</div><div class="stat-value" style="font-size:1.1rem">${esc(summaryAmounts(sumAmounts(readyAll)))}</div><div class="stat-sub">${L.teachers(readyAll.length)} · ${L.minTaught(minutes(readyAll))}</div></div>
+      <div class="stat-card ${waiting.length ? "stat-red" : "stat-green"}"><div class="stat-label">${L.waiting}</div><div class="stat-value" style="font-size:1.1rem">${esc(summaryAmounts(sumAmounts(waiting)))}</div><div class="stat-sub">${L.teachers(waiting.length)} · ${L.paidOnce}</div></div>
+      <div class="stat-card stat-blue"><div class="stat-label">${L.total}</div><div class="stat-value" style="font-size:1.1rem">${esc(summaryAmounts(sumAmounts([...readyAll, ...waiting])))}</div><div class="stat-sub">${esc(L.throughSub(through))}</div></div>
     </div>`;
 
   const section = (title, list, rowsHtml, head) => `
     <div class="table-wrap section-gap">
-      <div class="table-header"><h3>${title} <span style="color:var(--muted2);font-weight:400">· ${list.length} · ${esc(amountsText(sumAmounts(list)))}</span></h3></div>
+      <div class="table-header"><h3>${title} <span style="color:var(--muted2);font-weight:400">· ${list.length} · ${esc(summaryAmounts(sumAmounts(list)))}</span></h3></div>
       <table><thead><tr>${head.map(h => `<th data-nosort>${h}</th>`).join("")}</tr></thead><tbody>${rowsHtml}</tbody></table>
     </div>`;
 
-  const readySections = SUMMARY_CHANNELS.filter(([type]) => ready[type].length).map(([type, title]) =>
-    section(title, ready[type], ready[type].map(t => `<tr>
-        <td><div style="font-weight:600">${esc(t.name || t.email || t.teacherUid)}</div><div class="td-mono">${esc(t.email || "")}</div>${teacherFlags(t)}</td>
+  const taught = t => `${L.min(t.minutes)}<div style="color:var(--muted);font-size:.7rem">${L.lessons(t.lessonCount)}</div>`;
+
+  const readySections = SUMMARY_CHANNELS.filter(type => ready[type].length).map(type =>
+    section(L.channels[type], ready[type], ready[type].map(t => `<tr>
+        <td><div style="font-weight:600" dir="auto">${esc(t.name || t.email || t.teacherUid)}</div><div class="td-mono">${esc(t.email || "")}</div>${teacherFlags(t)}</td>
         <td class="payout-account">${transferDetailsHtml(t.payoutMethod)}</td>
-        <td style="font-weight:700;white-space:nowrap">${esc(amountsText(t.amounts))}</td>
-        <td>${t.minutes} min<div style="color:var(--muted);font-size:.7rem">${t.lessonCount} lessons</div></td>
+        <td style="font-weight:700;white-space:nowrap">${esc(summaryAmounts(t.amounts))}</td>
+        <td>${taught(t)}</td>
         <td>${esc(summaryMonths(t))}</td>
         <td style="white-space:nowrap">
-          <button class="btn-ghost btn-sm" title="Copy the transfer details" onclick="copyTransferLine(${jsArg(t.teacherUid)})">⧉</button>
-          <button class="btn-primary btn-sm" onclick="openPayoutModal(${jsArg(t.teacherUid)})">✓ Paid</button>
+          <button class="btn-ghost btn-sm" title="${L.copyDetails}" onclick="copyTransferLine(${jsArg(t.teacherUid)})">⧉</button>
+          <button class="btn-primary btn-sm" onclick="openPayoutModal(${jsArg(t.teacherUid)})">${L.paidBtn}</button>
         </td>
-      </tr>`).join(""), ["Teacher", "Transfer to", "Amount", "Taught", "For months", ""])
+      </tr>`).join(""), L.headReady)
   ).join("");
 
-  const waitingSection = waiting.length ? section("⏳ Waiting for payout details", waiting, waiting.map(t => `<tr>
-      <td><div style="font-weight:600">${esc(t.name || t.email || t.teacherUid)}</div><div class="td-mono">${esc(t.email || "no email")}</div>${teacherFlags(t)}</td>
-      <td style="font-weight:700;white-space:nowrap">${esc(amountsText(t.amounts))}</td>
-      <td>${t.minutes} min<div style="color:var(--muted);font-size:.7rem">${t.lessonCount} lessons</div></td>
+  const waitingSection = waiting.length ? section(L.waitingTitle, waiting, waiting.map(t => `<tr>
+      <td><div style="font-weight:600" dir="auto">${esc(t.name || t.email || t.teacherUid)}</div><div class="td-mono">${esc(t.email || L.noEmail)}</div>${teacherFlags(t)}</td>
+      <td style="font-weight:700;white-space:nowrap">${esc(summaryAmounts(t.amounts))}</td>
+      <td>${taught(t)}</td>
       <td>${esc(summaryMonths(t))}</td>
-      <td>${t.lastNoticeAt ? `✉ ${esc(ago(t.lastNoticeAt))}` : `<span style="color:var(--muted)">never</span>`}</td>
-      <td>${t.email ? `<button class="btn-ghost btn-sm" onclick="openPayoutEmail(${jsArg(t.teacherUid)})">✉ Email</button>` : ""}</td>
-    </tr>`).join(""), ["Teacher", "Waiting", "Taught", "For months", "Reminded", ""]) : "";
+      <td>${t.lastNoticeAt ? esc(L.reminded(t.lastNoticeAt)) : `<span style="color:var(--muted)">${L.never}</span>`}</td>
+      <td>${t.email ? `<button class="btn-ghost btn-sm" onclick="openPayoutEmail(${jsArg(t.teacherUid)})">${L.emailBtn}</button>` : ""}</td>
+    </tr>`).join(""), L.headWaiting) : "";
 
-  document.getElementById("payout-summary-title").textContent = `Transfer summary — through ${through}`;
-  document.getElementById("payout-summary-body").innerHTML = totals +
-    (readySections || `<div class="loader">No teacher with a payout account is owed anything</div>`) + waitingSection;
+  document.querySelectorAll("#payout-summary-lang .filter-tab").forEach(el => el.classList.toggle("active", el.dataset.lang === payoutSummaryLang));
+  document.getElementById("payout-summary-copy").textContent = L.copy;
+  const title = document.getElementById("payout-summary-title");
+  title.textContent = L.title(through);
+  title.dir = L.dir;
+  const body = document.getElementById("payout-summary-body");
+  body.dir = L.dir;
+  body.innerHTML = totals + (readySections || `<div class="loader">${L.noneReady}</div>`) + waitingSection;
 }
 
 /** Both sections as text, for pasting into a message or a note. */
 function payoutSummaryText() {
+  const L = summaryText();
   const { ready, readyAll, waiting } = payoutSummaryGroups();
-  const through = payoutMonthLabel(payoutScan.throughMonth, "en-US", "long");
-  const lines = [`Teacher payouts through ${through}`, `Ready to transfer: ${amountsText(sumAmounts(readyAll))} (${readyAll.length})`,
-    `Waiting for payout details: ${amountsText(sumAmounts(waiting))} (${waiting.length})`];
-  for (const [type, title] of SUMMARY_CHANNELS) {
+  const through = payoutMonthLabel(payoutScan.throughMonth, L.locale, "long");
+  const lines = [L.textTitle(through), `${L.ready}: ${summaryAmounts(sumAmounts(readyAll))} (${readyAll.length})`,
+    `${L.waiting}: ${summaryAmounts(sumAmounts(waiting))} (${waiting.length})`];
+  for (const type of SUMMARY_CHANNELS) {
     if (!ready[type].length) continue;
-    lines.push("", `${title.replace(/^\S+ /, "")} — ${amountsText(sumAmounts(ready[type]))}`);
+    lines.push("", `${L.channels[type].replace(/^\S+ /, "")} — ${summaryAmounts(sumAmounts(ready[type]))}`);
     ready[type].forEach((t, i) => lines.push(
-      `${i + 1}. ${t.name || t.email} — ${amountsText(t.amounts)} — ${transferDetailsText(t.payoutMethod)} — ${t.minutes} min — ${summaryMonths(t)}`));
+      `${i + 1}. ${t.name || t.email} — ${summaryAmounts(t.amounts)} — ${transferDetailsText(t.payoutMethod)} — ${L.min(t.minutes)} — ${summaryMonths(t)}`));
   }
   if (waiting.length) {
-    lines.push("", `Waiting for payout details — ${amountsText(sumAmounts(waiting))}`);
-    waiting.forEach(t => lines.push(`- ${t.name || t.email} (${t.email || "no email"}) — ${amountsText(t.amounts)} — ${t.minutes} min — ${summaryMonths(t)}`));
+    lines.push("", `${L.waiting} — ${summaryAmounts(sumAmounts(waiting))}`);
+    waiting.forEach(t => lines.push(`- ${t.name || t.email} (${t.email || L.noEmail}) — ${summaryAmounts(t.amounts)} — ${L.min(t.minutes)} — ${summaryMonths(t)}`));
   }
   return lines.join("\n");
 }
@@ -3825,7 +3926,7 @@ function copyText(text, done) {
 function copyPayoutSummary() { copyText(payoutSummaryText(), "Summary copied"); }
 function copyTransferLine(uid) {
   const t = findPayoutTeacher(uid);
-  if (t) copyText(`${t.name || t.email} — ${amountsText(t.amounts)} — ${transferDetailsText(t.payoutMethod)}`, "Transfer details copied");
+  if (t) copyText(`${t.name || t.email} — ${summaryAmounts(t.amounts)} — ${transferDetailsText(t.payoutMethod)}`, "Transfer details copied");
 }
 
 /** A spreadsheet cannot run a teacher-written name as a formula. */
@@ -3834,26 +3935,26 @@ function safeCsvField(v) {
   return csvField(/^[=+\-@\t\r]/.test(s) ? "'" + s : s);
 }
 
-/** One row per teacher and currency; amounts as plain numbers. */
+/** One row per teacher and currency; amounts as plain numbers. Headers,
+ *  status, method and bank name follow the summary's language. */
 function downloadPayoutSummaryCsv() {
+  const L = summaryText();
   const { readyAll, waiting } = payoutSummaryGroups();
-  const header = ["Status", "Method", "Name", "Email", "Bank", "Bank code", "Branch", "Account number", "Account holder",
-    "PayPal email", "Bit phone", "Amount", "Currency", "Minutes", "Lessons", "Months", "Teacher UID"];
   const rows = [];
   for (const t of [...readyAll, ...waiting]) {
     const m = t.payoutMethod || {};
     Object.entries(t.amounts).forEach(([cur, cents], i) => rows.push([
-      t.payoutMethod ? "Ready" : "Waiting for details", m.type || "", t.name || "", t.email || "",
-      m.bankName || "", m.bankCode || "", m.branchNumber || "", m.accountNumber || "", m.accountHolderName || "",
+      t.payoutMethod ? L.statusReady : L.statusWaiting, L.methods[m.type] || m.type || "", t.name || "", t.email || "",
+      m.type === "bank" ? summaryBankName(m) : "", m.bankCode || "", m.branchNumber || "", m.accountNumber || "", m.accountHolderName || "",
       m.type === "paypal" ? m.email : "", m.phone || "",
       (cents / 100).toFixed(2), cur, i === 0 ? t.minutes : "", i === 0 ? t.lessonCount : "",
       t.months.map(x => x.monthId).join(" "), t.teacherUid,
     ]));
   }
-  const csv = [header, ...rows].map(r => r.map(safeCsvField).join(",")).join("\n");
+  const csv = [L.csvHeader, ...rows].map(r => r.map(safeCsvField).join(",")).join("\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" }));
-  a.download = `teacher-payouts-${payoutScan.throughMonth}-${ENV || "env"}.csv`;
+  a.download = `teacher-payouts-${payoutScan.throughMonth}-${ENV || "env"}${payoutSummaryLang === "he" ? "-he" : ""}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
