@@ -46,6 +46,8 @@ import {
   inPayoutPeriod,
   isInPaidPeriod,
   LESSON_DISAPPROVALS_COLLECTION,
+  UNDONE_PAYOUTS_COLLECTION,
+  parsePayoutUndo,
   parseDisapproval,
   latestPayoutByTeacher,
   lessonFromQuestion,
@@ -650,9 +652,14 @@ export const adminListTeacherPayouts = onCall(async (req) => {
   const size = Math.min(Math.max(Number(limit) || 200, 1), 500);
 
   const uid = text(teacherUid);
-  const snap = uid
-    ? await firestore.collection(TEACHER_PAYOUTS_COLLECTION).where("teacherUid", "==", uid).get()
-    : await firestore.collection(TEACHER_PAYOUTS_COLLECTION).orderBy("paidAt", "desc").limit(size).get();
+  const [snap, undoneSnap] = await Promise.all([
+    uid
+      ? firestore.collection(TEACHER_PAYOUTS_COLLECTION).where("teacherUid", "==", uid).get()
+      : firestore.collection(TEACHER_PAYOUTS_COLLECTION).orderBy("paidAt", "desc").limit(size).get(),
+    uid
+      ? firestore.collection(UNDONE_PAYOUTS_COLLECTION).where("teacherUid", "==", uid).get()
+      : firestore.collection(UNDONE_PAYOUTS_COLLECTION).orderBy("undoneAt", "desc").limit(size).get(),
+  ]);
 
   const all = snap.docs.map((d) => payoutFromDoc(d)).filter((p): p is PayoutRecordLite => p !== null);
   const latestIds = new Set([...latestPayoutByTeacher(all).values()].map((p) => p.id));
@@ -665,19 +672,37 @@ export const adminListTeacherPayouts = onCall(async (req) => {
     // the records shown" — the delete call checks it against all of them.
     .map((p) => ({ ...p, isLatest: latestIds.has(p.id) }));
 
-  return { payouts };
+  // Undone payouts, newest undo first: the record as it was, plus why.
+  const undone = undoneSnap.docs
+    .map((d): Record<string, unknown> & { id: string } => ({ ...(serialize(d.data()) as Record<string, unknown>), id: d.id }))
+    .sort((a, b) => Number(b.undoneAt ?? 0) - Number(a.undoneAt ?? 0));
+
+  return { payouts, undone };
 });
 
 // ─── adminDeleteTeacherPayout ────────────────────────────────────────────────
 
-/** Removes a mistaken record. Only the teacher's latest one, so the months it
- *  covered go back to owed and no earlier period is left unaccounted for. */
+/**
+ * Undoes a recorded payout, with the reason: a refund, a payment marked by
+ * mistake, or another the admin describes. Only the teacher's latest record,
+ * so the months it covered go back to owed and no earlier period is left
+ * unaccounted for. The record is not lost: it moves, whole, to
+ * teacherPayoutsUndone with the reason, who undid it and when.
+ */
 export const adminDeleteTeacherPayout = onCall(async (req) => {
   assertAdmin(req);
   const payoutId = text((req.data ?? {}).payoutId);
   if (!payoutId) throw new HttpsError("invalid-argument", "payoutId required");
+  let undo: { reason: string; note: string };
+  try {
+    undo = parsePayoutUndo(req.data);
+  } catch (err) {
+    rethrowInput(err);
+  }
+  const undoneBy = req.auth?.token?.email ?? req.auth?.uid ?? null;
 
   const ref = firestore.collection(TEACHER_PAYOUTS_COLLECTION).doc(payoutId);
+  const archive = firestore.collection(UNDONE_PAYOUTS_COLLECTION).doc();
   const removed = await firestore.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const target = payoutFromDoc(snap);
@@ -689,6 +714,14 @@ export const adminDeleteTeacherPayout = onCall(async (req) => {
     if (latestPayoutByTeacher(all).get(target.teacherUid)?.id !== target.id) {
       throw new HttpsError("failed-precondition", "Only the teacher's latest payout can be removed");
     }
+    tx.set(archive, {
+      ...snap.data(),
+      payoutId,
+      undoReason: undo.reason,
+      undoNote: undo.note,
+      undoneAt: FieldValue.serverTimestamp(),
+      undoneBy,
+    });
     tx.delete(ref);
     return snap.data();
   });
@@ -706,9 +739,11 @@ export const adminDeleteTeacherPayout = onCall(async (req) => {
       .catch((err) => logger.error(`[payouts] removing the inbox message for ${payoutId} failed`, err));
   }
 
-  // The log has no other copy, so the removed record goes to the logs whole.
-  logger.warn(`[payouts] deleted ${payoutId} by=${req.auth?.token?.email}`, serialize(removed));
-  return { deleted: payoutId };
+  logger.warn(
+    `[payouts] undone ${payoutId} reason=${undo.reason} note=${JSON.stringify(undo.note)} by=${undoneBy} archive=${archive.id}`,
+    serialize(removed)
+  );
+  return { deleted: payoutId, undoneId: archive.id };
 });
 
 // ─── adminListPayoutNotices ──────────────────────────────────────────────────

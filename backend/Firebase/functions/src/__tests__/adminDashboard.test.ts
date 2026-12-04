@@ -1590,8 +1590,40 @@ describe("Teacher Payouts", () => {
     expect(rows[1].querySelector("button")).toBeNull();
 
     (rows[0].querySelector("button") as HTMLElement).click();
+    expect(p.$("#payout-undo-modal").classList.contains("open")).toBe(true);
+    expect(p.$("#payout-undo-summary").textContent).toContain("Dana Levi");
+
+    // A reason is required; "Other" needs words.
+    p.button("#payout-undo-modal", "↩ Undo payment").click();
     await p.settle();
-    expect(p.callsTo("adminDeleteTeacherPayout")[0].data).toEqual({ payoutId: "new" });
+    expect(p.callsTo("adminDeleteTeacherPayout")).toHaveLength(0);
+    (p.$('input[name="payout-undo-reason"][value="other"]') as HTMLInputElement).checked = true;
+    p.window.updateUndoNote();
+    expect(p.$("#payout-undo-note-label").textContent).toBe("Reason (required)");
+    p.button("#payout-undo-modal", "↩ Undo payment").click();
+    await p.settle();
+    expect(p.callsTo("adminDeleteTeacherPayout")).toHaveLength(0);
+
+    (p.$('input[name="payout-undo-reason"][value="refund"]') as HTMLInputElement).checked = true;
+    (p.$("#payout-undo-note") as HTMLTextAreaElement).value = " Bank returned it ";
+    p.button("#payout-undo-modal", "↩ Undo payment").click();
+    await p.settle();
+    expect(p.callsTo("adminDeleteTeacherPayout")[0].data).toEqual({ payoutId: "new", reason: "refund", note: "Bank returned it" });
+    expect(p.callsTo("adminTeacherPayoutScan")).toHaveLength(2);
+  });
+
+  it("keeps undone payments in the log with their reason", async () => {
+    const undone = {
+      id: "u1", payoutId: "t-1_2026-10", teacherUid: "t-1", teacherName: "Dana Levi", throughMonth: "2026-10", months: ["2026-10"],
+      paidDate: "2026-11-09", amounts: { ILS: 1000 }, paidVia: "bank", undoReason: "mistake", undoNote: "Wrong teacher",
+      undoneBy: "admin@x", undoneAt: Date.UTC(2026, 11, 1),
+    };
+    const p = await openPayouts({ adminListTeacherPayouts: { payouts: [], undone: [undone] } });
+    const row = p.$("#payout-log-table tr.payout-undone");
+    expect(row.textContent).toContain("↩ Undone · Marked paid by mistake");
+    expect(row.textContent).toContain("Wrong teacher");
+    expect(row.textContent).toContain("admin@x");
+    expect(row.querySelector("button")).toBeNull();
   });
 
   it("escapes teacher-written names", async () => {

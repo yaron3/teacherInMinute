@@ -10,6 +10,7 @@ import {
   parsePaidAmounts,
   parsePaidDate,
   parsePaidVia,
+  parsePayoutUndo,
   payoutForMonth,
   teacherVisiblePayouts,
   payoutPeriodEnd,
@@ -314,5 +315,20 @@ describe("what the teacher sees of their payouts", () => {
     expect(payoutForMonth("2026-09", payouts)?.id).toBe("p2");
     expect(payoutForMonth("2026-11", payouts)).toBeUndefined();
     expect(payoutForMonth("2026-01", [])).toBeUndefined();
+  });
+});
+
+describe("undoing a payout", () => {
+  it("takes a refund or a mistake, with or without a note", () => {
+    expect(parsePayoutUndo({ reason: "refund" })).toEqual({ reason: "refund", note: "" });
+    expect(parsePayoutUndo({ reason: " Mistake ", note: " wrong teacher " })).toEqual({ reason: "mistake", note: "wrong teacher" });
+  });
+
+  it("needs words for Other, and a known reason", () => {
+    expect(() => parsePayoutUndo({ reason: "other" })).toThrow("Describe why the payment is undone");
+    expect(parsePayoutUndo({ reason: "other", note: "Bank returned the transfer" })).toEqual({ reason: "other", note: "Bank returned the transfer" });
+    expect(() => parsePayoutUndo({})).toThrow("Choose why the payment is undone");
+    expect(() => parsePayoutUndo({ reason: "because" })).toThrow(PayoutInputError);
+    expect(() => parsePayoutUndo({ reason: "refund", note: "x".repeat(501) })).toThrow("too long");
   });
 });

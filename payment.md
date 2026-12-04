@@ -194,8 +194,14 @@ paid, through the end of a chosen month (default: last month):
   left out unless "Include demo accounts" is ticked.
 - **Mark paid** records the date paid, the amount per currency (prefilled with
   what is owed; a different amount asks first and is logged beside the owed
-  amount), the channel, a reference and a note. Only a teacher's latest record
-  can be removed, to correct a mistake.
+  amount), the channel, a reference and a note.
+- **↩ Undo** on a teacher's latest record (only the latest, so no earlier
+  period is left unaccounted for) asks why: **Refund** (the money came back),
+  **Marked paid by mistake**, or **Other** with a written reason; a comment is
+  optional for the first two. The months go back to owed, the teacher's
+  "payment sent" 🔔 message is removed, and the record moves whole to
+  `teacherPayoutsUndone` with the reason, who undid it and when. The Payout
+  log keeps showing it, greyed out and marked undone with the reason.
 - Clicking a teacher lists the lessons behind the amount, by month; clicking
   a log record lists the lessons that payment covered.
 - In a teacher's lessons, **✕ Disapprove** leaves a lesson out of the amount

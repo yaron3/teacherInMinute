@@ -30,6 +30,8 @@ export const PAYOUT_NOTICES_COLLECTION = "teacherPayoutNotices";
  *  apart from `questions`, which the teacher can read, so the admin's reason
  *  stays private and no lesson write path can clear it. */
 export const LESSON_DISAPPROVALS_COLLECTION = "lessonPayoutDisapprovals";
+/** Payout records an admin undid, each with why, who and when. */
+export const UNDONE_PAYOUTS_COLLECTION = "teacherPayoutsUndone";
 
 /** Money per currency, in minor units (agorot, cents). */
 export type Amounts = Record<string, number>;
@@ -206,6 +208,26 @@ export function parseDisapproval(input: unknown): { reason: DisapprovalReason; n
   if (reason === "other" && !note) throw new PayoutInputError("Describe why the lesson is not paid");
   if (note.length > DISAPPROVAL_NOTE_MAX) throw new PayoutInputError("The reason is too long");
   return { reason: reason as DisapprovalReason, note };
+}
+
+export const PAYOUT_UNDO_REASONS = ["refund", "mistake", "other"] as const;
+export type PayoutUndoReason = (typeof PAYOUT_UNDO_REASONS)[number];
+
+/**
+ * Why a recorded payout is undone: the money came back (a refund, a bounced
+ * transfer), it was marked paid by mistake, or something else the admin
+ * describes. "Other" needs the description; the others may carry one.
+ */
+export function parsePayoutUndo(input: unknown): { reason: PayoutUndoReason; note: string } {
+  const data = (input ?? {}) as Record<string, unknown>;
+  const reason = typeof data.reason === "string" ? data.reason.trim().toLowerCase() : "";
+  if (!(PAYOUT_UNDO_REASONS as readonly string[]).includes(reason)) {
+    throw new PayoutInputError("Choose why the payment is undone");
+  }
+  const note = typeof data.note === "string" ? data.note.trim() : "";
+  if (reason === "other" && !note) throw new PayoutInputError("Describe why the payment is undone");
+  if (note.length > DISAPPROVAL_NOTE_MAX) throw new PayoutInputError("The reason is too long");
+  return { reason: reason as PayoutUndoReason, note };
 }
 
 /** Whether a lesson that ended at `endedAtMs` was in a period already paid —

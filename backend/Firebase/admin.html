@@ -274,6 +274,9 @@
   .notice-banner { padding: 12px 16px; border-radius: 10px; margin-bottom: 16px; font-size: .8rem; border: 1px solid rgba(245,158,11,.4); background: rgba(245,158,11,.08); color: var(--yellow); }
   .amount-diff { color: var(--yellow); font-size: .7rem; }
   tr.month-subtotal td { background: var(--card); font-weight: 700; font-size: .75rem; padding-top: 8px; padding-bottom: 8px; }
+  tr.payout-undone td { opacity: .55; }
+  tr.payout-undone td.undo-reason { opacity: 1; }
+  tr.payout-undone .undone-amount { text-decoration: line-through; }
   tr.lesson-disapproved td { opacity: .6; }
   tr.lesson-disapproved td:last-child { opacity: 1; }
   tr.lesson-disapproved .lesson-earned { text-decoration: line-through; }
@@ -1133,6 +1136,34 @@
   </div>
 </div>
 
+<!-- ── Undo Payout Modal ── -->
+<div class="modal-overlay" id="payout-undo-modal">
+  <div class="modal" style="max-width:460px">
+    <div class="modal-head">
+      <h2>Undo this payment</h2>
+      <button class="btn-icon" onclick="closeModal('payout-undo-modal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="payout-undo-summary" style="font-size:.85rem;margin-bottom:16px"></div>
+      <div class="form-group">
+        <label style="margin-bottom:6px">Why?</label>
+        <label style="display:flex;gap:8px;align-items:center;font-size:.85rem;color:var(--text)"><input type="radio" name="payout-undo-reason" value="refund" onchange="updateUndoNote()" style="width:auto"> Refund — the money came back</label>
+        <label style="display:flex;gap:8px;align-items:center;font-size:.85rem;color:var(--text)"><input type="radio" name="payout-undo-reason" value="mistake" onchange="updateUndoNote()" style="width:auto"> Marked paid by mistake</label>
+        <label style="display:flex;gap:8px;align-items:center;font-size:.85rem;color:var(--text)"><input type="radio" name="payout-undo-reason" value="other" onchange="updateUndoNote()" style="width:auto"> Other</label>
+      </div>
+      <div class="form-group"><label id="payout-undo-note-label">Comment (optional)</label><textarea id="payout-undo-note" rows="3" maxlength="500"></textarea></div>
+      <div style="font-size:.75rem;color:var(--muted2)">
+        The months it covered show as owed again, and the teacher's "payment sent" message is removed from the app.
+        The record stays in the log, marked undone, with this reason.
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn-ghost btn-sm" onclick="closeModal('payout-undo-modal')">Cancel</button>
+      <button class="btn-danger btn-sm" onclick="confirmUndoPayout()">↩ Undo payment</button>
+    </div>
+  </div>
+</div>
+
 <!-- ── Disapprove Lesson Modal ── -->
 <div class="modal-overlay" id="lesson-disapprove-modal">
   <div class="modal" style="max-width:460px">
@@ -1297,7 +1328,7 @@ const BUSY_LABELS = {
   adminDemoCleanup: "Deleting", adminStaleLivePreview: "Looking for stale lessons", adminCloseStaleLive: "Closing",
   adminBulkDeleteUsers: "Deleting users", adminSendEmail: "Sending email", adminSendPush: "Sending push",
   adminTeacherPayoutScan: "Scanning unpaid earnings", adminRecordTeacherPayout: "Recording payout",
-  adminListTeacherPayouts: "Loading payout log", adminDeleteTeacherPayout: "Removing payout",
+  adminListTeacherPayouts: "Loading payout log", adminDeleteTeacherPayout: "Undoing payment",
   adminTeacherPayoutLessons: "Loading lessons", adminSetLessonDisapproval: "Saving",
   adminSendPayoutMethodReminder: "Sending email", adminListPayoutNotices: "Loading reminders",
 };
@@ -3987,8 +4018,9 @@ function downloadPayoutSummaryCsv() {
 async function loadPayoutLog() {
   const tb = document.getElementById("payout-log-table");
   try {
-    const { payouts } = await call("adminListTeacherPayouts", { limit: 200 });
-    if (!payouts.length) {
+    const { payouts, undone = [] } = await call("adminListTeacherPayouts", { limit: 200 });
+    payoutLogRows = new Map(payouts.map(p => [p.id, p]));
+    if (!payouts.length && !undone.length) {
       tb.innerHTML = `<tr class="empty-row"><td colspan="8">No payouts recorded yet</td></tr>`;
       return;
     }
@@ -4007,19 +4039,59 @@ async function loadPayoutLog() {
         <td>${badge(PAYOUT_TYPE_LABELS[p.paidVia] || p.paidVia || "—", "blue")}<div class="td-mono" style="margin-top:3px">${esc(p.payoutMethodSummary || "")}</div></td>
         <td>${refNote}</td>
         <td data-sort="${p.recordedAt ?? ""}"><div style="font-size:.75rem">${esc(p.recordedBy || "—")}</div><div style="color:var(--muted);font-size:.7rem">${esc(fmt(p.recordedAt))}</div></td>
-        <td>${p.isLatest ? `<button class="btn-icon" title="Remove this record — its months become owed again" onclick="event.stopPropagation();deletePayout(${jsArg(p.id)}, ${jsArg(p.teacherName || p.teacherEmail || p.teacherUid)})">🗑</button>` : ""}</td>
+        <td>${p.isLatest ? `<button class="btn-ghost btn-sm" title="Undo this payment — its months become owed again" onclick="event.stopPropagation();openUndoPayout(${jsArg(p.id)})">↩ Undo</button>` : ""}</td>
       </tr>`;
-    }).join("");
+    }).join("") + undone.map(u => `<tr class="payout-undone" title="Undone ${esc(fmtFull(u.undoneAt))}">
+        <td data-sort="${u.paidAt ?? ""}">${esc(u.paidDate || fmtDate(u.paidAt))}</td>
+        <td>${person(u.teacherName || u.teacherEmail, u.teacherUid)}</td>
+        <td style="max-width:240px">${(u.months || []).map(m => `<span class="month-chip">${esc(payoutMonthLabel(m))}</span>`).join("") || esc(payoutMonthLabel(u.throughMonth))}</td>
+        <td style="font-weight:700;white-space:nowrap"><span class="undone-amount">${esc(amountsText(u.amounts))}</span></td>
+        <td>${badge(PAYOUT_TYPE_LABELS[u.paidVia] || u.paidVia || "—", "blue")}</td>
+        <td class="undo-reason" colspan="3">${badge("↩ Undone · " + (PAYOUT_UNDO_LABELS[u.undoReason] || u.undoReason || "—"), "red")}
+          ${u.undoNote ? `<div style="font-size:.75rem;margin-top:4px" dir="auto">${esc(u.undoNote)}</div>` : ""}
+          <div style="color:var(--muted);font-size:.7rem;margin-top:3px">${esc(u.undoneBy || "—")} · ${esc(fmt(u.undoneAt))}</div></td>
+      </tr>`).join("");
   } catch (e) {
     tb.innerHTML = `<tr class="empty-row"><td colspan="8" style="color:var(--red)">${esc(e.message)}</td></tr>`;
   }
 }
 
-async function deletePayout(id, who) {
-  if (!confirm(`Remove this payout record for ${who}?\n\nThe months it covered will show as owed again. Only do this to correct a mistake.`)) return;
+// Undoing a payout (adminDeleteTeacherPayout) asks why; the record moves to
+// the undo log with the reason and shows in the Payout log as undone.
+const PAYOUT_UNDO_LABELS = { refund: "Refund", mistake: "Marked paid by mistake", other: "Other" };
+let payoutLogRows = new Map();
+let payoutUndoTarget = null;
+
+function openUndoPayout(id) {
+  const p = payoutLogRows.get(id);
+  if (!p) return;
+  payoutUndoTarget = p;
+  document.getElementById("payout-undo-summary").innerHTML =
+    `<strong>${esc(p.teacherName || p.teacherEmail || p.teacherUid)}</strong> — ${esc(amountsText(p.amounts))}` +
+    `<div style="color:var(--muted);font-size:.75rem;margin-top:3px">Paid ${esc(p.paidDate || fmtDate(p.paidAt))} · ` +
+    `${esc((p.months || [p.throughMonth]).map(m => payoutMonthLabel(m)).join(", "))}</div>`;
+  document.querySelectorAll('input[name="payout-undo-reason"]').forEach(r => { r.checked = false; });
+  document.getElementById("payout-undo-note").value = "";
+  updateUndoNote();
+  openModal("payout-undo-modal");
+}
+
+function updateUndoNote() {
+  const reason = document.querySelector('input[name="payout-undo-reason"]:checked')?.value;
+  document.getElementById("payout-undo-note-label").textContent = reason === "other" ? "Reason (required)" : "Comment (optional)";
+}
+
+async function confirmUndoPayout() {
+  const p = payoutUndoTarget;
+  if (!p) return;
+  const reason = document.querySelector('input[name="payout-undo-reason"]:checked')?.value;
+  const note = document.getElementById("payout-undo-note").value.trim();
+  if (!reason) return showToast("Choose why the payment is undone", "error");
+  if (reason === "other" && !note) return showToast("Write the reason", "error");
   try {
-    await call("adminDeleteTeacherPayout", { payoutId: id });
-    showToast("Payout record removed");
+    await call("adminDeleteTeacherPayout", { payoutId: p.id, reason, note });
+    closeModal("payout-undo-modal");
+    showToast(`Payment undone · ${PAYOUT_UNDO_LABELS[reason]}`);
     loadPayoutLog();
     scanPayouts();
   } catch (e) {
