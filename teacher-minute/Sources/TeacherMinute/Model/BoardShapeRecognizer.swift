@@ -13,6 +13,11 @@ import SwiftUI
 enum BoardShapeRecognizer {
   enum Kind: Equatable {
     case line, circle, ellipse, triangle, rectangle, quadrilateral
+    /// √: a tick down, a rise, and a level line over the radicand.
+    case squareRoot
+    /// Two straight arms meeting at a corner: ∠, an angle between two lines,
+    /// < and >.
+    case angle
   }
 
   struct Shape: Equatable {
@@ -49,11 +54,15 @@ enum BoardShapeRecognizer {
   ///     within `joinRadius` takes the place of.
   ///   - joinRadius: In board units: about a fingertip on screen.
   ///   - minimumSize: In board units: strokes smaller than this are left alone.
+  ///   - tremble: In board units: how far a steady finger still wanders. A
+  ///     stroke may stray this far from straight whatever its length, so the
+  ///     short bars of = and + still count as lines.
   static func recognize(
     _ points: [CGPoint],
     anchors: [CGPoint] = [],
     joinRadius: CGFloat = 0,
-    minimumSize: CGFloat = 0
+    minimumSize: CGFloat = 0,
+    tremble: CGFloat = 0
   ) -> Shape? {
     guard points.count >= 2 else { return nil }
     let length = pathLength(points)
@@ -65,13 +74,15 @@ enum BoardShapeRecognizer {
     let last = points[points.count - 1]
     let chord = distance(first, last)
 
-    if isStraight(points, chord: chord) {
+    if isStraight(points, chord: chord, floor: tremble) {
       let start = join(first, anchors: anchors, radius: joinRadius)
       let end = join(snapAngle(from: start, to: last), anchors: anchors, radius: joinRadius)
       return Shape(kind: .line, points: [start, end])
     }
 
-    guard chord <= closure * length else { return nil }
+    guard chord <= closure * length else {
+      return fitOpenSign(points, size: size, anchors: anchors, joinRadius: joinRadius, tremble: tremble)
+    }
 
     if let ellipse = fitEllipse(points, box: box) {
       return ellipse
@@ -79,16 +90,101 @@ enum BoardShapeRecognizer {
     return fitPolygon(points, size: size, anchors: anchors, joinRadius: joinRadius)
   }
 
-  static func isStraight(_ points: [CGPoint], chord: CGFloat) -> Bool {
+  static func isStraight(_ points: [CGPoint], chord: CGFloat, tolerance: CGFloat = straightness, floor: CGFloat = 0) -> Bool {
     guard chord > 0 else { return false }
     let first = points[0]
     let last = points[points.count - 1]
-    let limit = straightness * chord
+    let limit = max(tolerance * chord, floor)
     let limitSquared = limit * limit
     for point in points where squaredDistance(from: point, toSegment: first, last) > limitSquared {
       return false
     }
     return true
+  }
+
+  // MARK: - Open signs
+
+  /// The overline of a √ may be this many degrees off level.
+  static let overlineDegrees: Double = 20
+  /// An angle's corner must be sharper than this; a wider bend is a curve
+  /// that happened to simplify to two segments.
+  static let maximumAngleDegrees: Double = 160
+  /// Each arm of an angle is at least this share of the stroke's size, so a
+  /// line with a flick at its end is not taken for one.
+  static let minimumArmShare: CGFloat = 0.2
+
+  /// A stroke whose ends do not meet: a square root sign or an angle.
+  static func fitOpenSign(_ points: [CGPoint], size: CGFloat, anchors: [CGPoint], joinRadius: CGFloat, tremble: CGFloat) -> Shape? {
+    let corners = simplify(points, tolerance: cornerTolerance * size)
+    if let root = fitSquareRoot(corners) {
+      return root
+    }
+    if corners.count == 3, armsAreStraight(points, vertex: corners[1], tremble: tremble) {
+      return fitAngle(corners, size: size, anchors: anchors, joinRadius: joinRadius)
+    }
+    return nil
+  }
+
+  /// A gentle curve also simplifies to two segments; an angle's arms are
+  /// straight on both sides of the corner.
+  static let armStraightness: CGFloat = 0.08
+
+  static func armsAreStraight(_ points: [CGPoint], vertex: CGPoint, tremble: CGFloat) -> Bool {
+    guard let index = points.firstIndex(where: { $0 == vertex }),
+          index > 0, index < points.count - 1 else { return false }
+    let before = Array(points[...index])
+    let after = Array(points[index...])
+    return isStraight(before, chord: distance(before[0], vertex), tolerance: armStraightness, floor: tremble)
+      && isStraight(after, chord: distance(vertex, after[after.count - 1]), tolerance: armStraightness, floor: tremble)
+  }
+
+  /// √, as handwriting draws it in one stroke: down to the bottom of the tick,
+  /// up to the top, then right along the overline. A short lead-in before the
+  /// tick is allowed. The clean sign keeps those corners and makes the
+  /// overline level.
+  static func fitSquareRoot(_ corners: [CGPoint]) -> Shape? {
+    guard corners.count == 4 || corners.count == 5 else { return nil }
+    let n = corners.count
+    let start = corners[n - 4]
+    let bottom = corners[n - 3]
+    let top = corners[n - 2]
+    let end = corners[n - 1]
+    // Screen y grows downwards.
+    let tickGoesDown = bottom.y > start.y && bottom.x >= start.x - distance(start, bottom) * 0.5
+    let riseGoesUp = top.y < bottom.y && top.x > bottom.x && top.y < start.y
+    let overline = Double(end.y - top.y) / Double(max(end.x - top.x, 0.0001))
+    let overlineIsLevel = end.x > top.x && abs(atan(overline)) <= overlineDegrees * Double.pi / 180
+    let overlineIsLong = (end.x - top.x) >= distance(start, bottom)
+    guard tickGoesDown, riseGoesUp, overlineIsLevel, overlineIsLong else { return nil }
+    if n == 5 {
+      // A lead-in rises into the tick; anything else is not a root sign.
+      let lead = corners[0]
+      guard lead.y > start.y, lead.x < start.x else { return nil }
+    }
+    var clean = Array(corners.dropLast())
+    clean.append(CGPoint(x: end.x, y: top.y))
+    return Shape(kind: .squareRoot, points: clean)
+  }
+
+  /// Two straight arms from one corner. Each arm turns onto 0°, 45°, 90°…
+  /// when close to it, and lands on a corner already on the board when near
+  /// one, so an angle can be marked between two lines already drawn.
+  static func fitAngle(_ corners: [CGPoint], size: CGFloat, anchors: [CGPoint], joinRadius: CGFloat) -> Shape? {
+    guard corners.count == 3 else { return nil }
+    let vertex = join(corners[1], anchors: anchors, radius: joinRadius)
+    let armA = corners[0]
+    let armB = corners[2]
+    let lengthA = distance(vertex, armA)
+    let lengthB = distance(vertex, armB)
+    guard lengthA >= minimumArmShare * size, lengthB >= minimumArmShare * size else { return nil }
+    let ax = Double(armA.x - vertex.x), ay = Double(armA.y - vertex.y)
+    let bx = Double(armB.x - vertex.x), by = Double(armB.y - vertex.y)
+    let cosine = (ax * bx + ay * by) / (Double(lengthA) * Double(lengthB))
+    let degrees = acos(max(-1, min(1, cosine))) * 180 / Double.pi
+    guard degrees <= maximumAngleDegrees else { return nil }
+    let a = join(snapAngle(from: vertex, to: armA), anchors: anchors, radius: joinRadius)
+    let b = join(snapAngle(from: vertex, to: armB), anchors: anchors, radius: joinRadius)
+    return Shape(kind: .angle, points: [a, vertex, b])
   }
 
   // MARK: - Ellipse
