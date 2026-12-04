@@ -4,7 +4,9 @@ import {
   PayoutRecordLite,
   anyDateToMs,
   inPayoutPeriod,
+  isInPaidPeriod,
   lessonFromQuestion,
+  parseDisapproval,
   parsePaidAmounts,
   parsePaidDate,
   parsePaidVia,
@@ -69,7 +71,8 @@ describe("lessonFromQuestion", () => {
   };
 
   it("reads earnings in major units and the currency upper-cased", () => {
-    expect(lessonFromQuestion(base, "ILS")).toEqual({
+    expect(lessonFromQuestion(base, "ILS", "q-9")).toEqual({
+      questionId: "q-9",
       teacherUid: "t1",
       endedAtMs: Date.parse("2026-11-10T08:00:00Z"),
       earningsCents: 1250,
@@ -247,5 +250,23 @@ describe("inPayoutPeriod", () => {
   it("with no start, takes everything before the end", () => {
     expect(inPayoutPeriod(0, null, DEC_1_MS)).toBe(true);
     expect(inPayoutPeriod(DEC_1_MS, null, DEC_1_MS)).toBe(false);
+  });
+});
+
+describe("lesson disapproval", () => {
+  it("takes a testing question with or without a note, and other only with one", () => {
+    expect(parseDisapproval({ reason: "testing" })).toEqual({ reason: "testing", note: "" });
+    expect(parseDisapproval({ reason: "Testing", note: " my own test " })).toEqual({ reason: "testing", note: "my own test" });
+    expect(parseDisapproval({ reason: "other", note: "Student complained" })).toEqual({ reason: "other", note: "Student complained" });
+    expect(() => parseDisapproval({ reason: "other", note: "  " })).toThrow(PayoutInputError);
+    expect(() => parseDisapproval({ reason: "spam" })).toThrow(PayoutInputError);
+    expect(() => parseDisapproval({ reason: "other", note: "x".repeat(501) })).toThrow(PayoutInputError);
+  });
+
+  it("treats a lesson before the last payout's end as settled", () => {
+    const last = payout({ periodEndMs: DEC_1_MS });
+    expect(isInPaidPeriod(DEC_1_MS - 1, last)).toBe(true);
+    expect(isInPaidPeriod(DEC_1_MS, last)).toBe(false);
+    expect(isInPaidPeriod(0, null)).toBe(false);
   });
 });

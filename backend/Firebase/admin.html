@@ -274,6 +274,9 @@
   .notice-banner { padding: 12px 16px; border-radius: 10px; margin-bottom: 16px; font-size: .8rem; border: 1px solid rgba(245,158,11,.4); background: rgba(245,158,11,.08); color: var(--yellow); }
   .amount-diff { color: var(--yellow); font-size: .7rem; }
   tr.month-subtotal td { background: var(--card); font-weight: 700; font-size: .75rem; padding-top: 8px; padding-bottom: 8px; }
+  tr.lesson-disapproved td { opacity: .6; }
+  tr.lesson-disapproved td:last-child { opacity: 1; }
+  tr.lesson-disapproved .lesson-earned { text-decoration: line-through; }
   .lesson-text { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted2); font-size: .72rem; }
 </style>
 </head>
@@ -1059,7 +1062,7 @@
 
 <!-- ── Lessons Behind a Payout Modal ── -->
 <div class="modal-overlay" id="payout-lessons-modal">
-  <div class="modal" style="max-width:980px">
+  <div class="modal" style="max-width:1180px">
     <div class="modal-head">
       <h2 id="payout-lessons-title">Lessons</h2>
       <button class="btn-icon" onclick="closeModal('payout-lessons-modal')">✕</button>
@@ -1089,6 +1092,29 @@
     <div class="modal-foot">
       <button class="btn-ghost btn-sm" onclick="closeModal('payout-email-modal')">Cancel</button>
       <button class="btn-primary btn-sm" onclick="confirmPayoutEmail()">✉ Send</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Disapprove Lesson Modal ── -->
+<div class="modal-overlay" id="lesson-disapprove-modal">
+  <div class="modal" style="max-width:460px">
+    <div class="modal-head">
+      <h2>Don't pay for this lesson</h2>
+      <button class="btn-icon" onclick="closeModal('lesson-disapprove-modal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="disapprove-lesson-summary" style="font-size:.85rem;margin-bottom:16px"></div>
+      <div class="form-group">
+        <label style="display:flex;gap:8px;align-items:center;font-size:.85rem;color:var(--text)"><input type="radio" name="disapprove-reason" value="testing" checked onchange="updateDisapproveNote()" style="width:auto"> Testing question</label>
+        <label style="display:flex;gap:8px;align-items:center;font-size:.85rem;color:var(--text)"><input type="radio" name="disapprove-reason" value="other" onchange="updateDisapproveNote()" style="width:auto"> Other</label>
+      </div>
+      <div class="form-group"><label id="disapprove-note-label">Note (optional)</label><textarea id="disapprove-note" rows="3" maxlength="500"></textarea></div>
+      <div style="font-size:.75rem;color:var(--muted2)">The lesson stays in the teacher's history but is left out of the amount owed. You can pay it again until its month is paid.</div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn-ghost btn-sm" onclick="closeModal('lesson-disapprove-modal')">Cancel</button>
+      <button class="btn-danger btn-sm" onclick="confirmDisapproveLesson()">✕ Don't pay</button>
     </div>
   </div>
 </div>
@@ -1235,7 +1261,7 @@ const BUSY_LABELS = {
   adminBulkDeleteUsers: "Deleting users", adminSendEmail: "Sending email", adminSendPush: "Sending push",
   adminTeacherPayoutScan: "Scanning unpaid earnings", adminRecordTeacherPayout: "Recording payout",
   adminListTeacherPayouts: "Loading payout log", adminDeleteTeacherPayout: "Removing payout",
-  adminTeacherPayoutLessons: "Loading lessons",
+  adminTeacherPayoutLessons: "Loading lessons", adminSetLessonDisapproval: "Saving",
   adminSendPayoutMethodReminder: "Sending email",
 };
 
@@ -1931,7 +1957,7 @@ async function setDemoUsers(uids, isDemo) {
   const n = `${uids.length} user${uids.length === 1 ? "" : "s"}`;
   if (!confirm(isDemo
       ? `Mark ${n} as demo?\n\nThey keep working normally in the app, but are left out of every dashboard figure and platform statistic.`
-      : `Unmark ${n} as demo?\n\nThey will count in statistics again.`)) return;
+      : `Unmark ${n} as demo?\n\nThey will count in statistics again.`)) return false;
   try {
     const CHUNK = 500;
     for (let i = 0; i < uids.length; i += CHUNK) {
@@ -1942,9 +1968,19 @@ async function setDemoUsers(uids, isDemo) {
     uids.forEach(forgetUserSelection);
     renderUsers();
     showToast(isDemo ? `Marked ${n} as demo` : `Unmarked ${n}`);
+    return true;
   } catch (e) {
     showToast("Failed: " + e.message, "error");
+    return false;
   }
+}
+
+/** From a user's detail: mark or unmark them, then show the change — and on
+ *  Teacher Payouts scan again, since demo teachers are left out of it. */
+async function toggleDemoFromDetail(uid, isDemo) {
+  if (!(await setDemoUsers([uid], isDemo))) return;
+  viewUser(uid);
+  if (payoutScan && document.getElementById("page-payouts").classList.contains("active")) scanPayouts();
 }
 
 /** A user is selectable in whichever of the two tables holds them. */
@@ -2485,7 +2521,7 @@ function renderUserDetail(d) {
   // Every money field on a user document is in the user's own `currency`
   // (major units), not in the dashboard's default.
   const cur = fs.currency || defaultCurrency;
-  document.getElementById("user-modal-title").textContent = fs.fullName || a.displayName || a.email || a.uid;
+  document.getElementById("user-modal-title").textContent = (fs.fullName || a.displayName || a.email || a.uid) + (fs.isDemoUser ? " · 🧪 demo" : "");
 
   const photoUrl = fs.profileImageURL || fs.profilePhotoURL || fs.photoURL || a.photoURL;
   const initials = esc((fs.fullName || a.displayName || a.email || "?")[0].toUpperCase());
@@ -2710,6 +2746,7 @@ function renderUserDetail(d) {
     ${messagesHtml}
     <hr>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+      <button class="btn-ghost btn-sm" onclick="toggleDemoFromDetail(${jsArg(a.uid)}, ${fs.isDemoUser ? "false" : "true"})">${fs.isDemoUser ? "Unmark demo" : "🧪 Mark as demo"}</button>
       <button class="btn-ghost btn-sm" onclick="openAdjust(${jsArg(a.uid)},${jsArg(a.email||a.uid)})">± Adjust Minutes</button>
       <button class="btn-ghost btn-sm" onclick="openTeacherMsg(${jsArg(a.uid)},${jsArg(fs.fullName || a.email || a.uid)})">✉ Send Message</button>
       <button class="btn-ghost btn-sm" onclick="openBulkPush([${jsArg(a.uid)}])">🔔 Send Push</button>
@@ -3257,6 +3294,7 @@ function renderPayoutScan() {
     ).join("");
     const sortKey = Object.values(t.amounts).reduce((a, b) => a + b, 0);
     const actions = [
+      `<button class="btn-ghost btn-sm" title="Teacher info" onclick="event.stopPropagation();viewUser(${jsArg(t.teacherUid)})">👤 Info</button>`,
       `<button class="btn-primary btn-sm" onclick="event.stopPropagation();openPayoutModal(${jsArg(t.teacherUid)})">✓ Mark paid</button>`,
       !t.payoutMethod && t.email ? `<button class="btn-ghost btn-sm" onclick="event.stopPropagation();openPayoutEmail(${jsArg(t.teacherUid)})">✉ Email</button>` : "",
     ].join(" ");
@@ -3439,7 +3477,11 @@ function openPaidLessons(payoutId, who) {
   showPayoutLessons(`${who} — lessons paid`, { payoutId }, null);
 }
 
+/** What the lessons modal shows, so it can be reloaded after a change. */
+let payoutLessonsView = null;
+
 async function showPayoutLessons(title, request, expected) {
+  payoutLessonsView = { title, request, expected };
   document.getElementById("payout-lessons-title").textContent = title;
   const body = document.getElementById("payout-lessons-body");
   body.innerHTML = `<div class="loader">Loading lessons…</div>`;
@@ -3452,9 +3494,12 @@ async function showPayoutLessons(title, request, expected) {
   }
 }
 
+const DISAPPROVAL_LABELS = { testing: "Testing question", other: "Other" };
+
 function payoutLessonsHtml(r, expected) {
   const through = payoutMonthLabel(r.throughMonth, "en-US", "long");
   const from = r.startMs ? fmtDate(r.startMs) : "the first lesson";
+  const held = r.lessons.filter(l => l.disapproval);
   // The scan row and this list are counted by the same rule; say so if they
   // ever disagree (a lesson settled between the scan and this click).
   const mismatch = expected && !sameAmounts(expected, r.totals)
@@ -3464,12 +3509,14 @@ function payoutLessonsHtml(r, expected) {
     ${mismatch}
     <div style="display:flex;gap:24px;flex-wrap:wrap;font-size:.85rem;margin-bottom:16px">
       <div><span style="color:var(--muted2)">Period</span><br><strong>${esc(from)} → end of ${esc(through)}</strong></div>
-      <div><span style="color:var(--muted2)">Lessons</span><br><strong>${r.lessons.length}</strong></div>
-      <div><span style="color:var(--muted2)">Total earned</span><br><strong>${esc(amountsText(r.totals))}</strong></div>
+      <div><span style="color:var(--muted2)">${r.editable ? "Lessons to pay" : "Lessons paid"}</span><br><strong>${r.lessons.length - held.length}</strong></div>
+      <div><span style="color:var(--muted2)">To pay</span><br><strong>${esc(amountsText(r.totals))}</strong></div>
+      ${held.length ? `<div><span style="color:var(--muted2)">Disapproved — not paid</span><br><strong style="color:var(--red)">${esc(amountsText(r.disapprovedTotals))}</strong> <span style="color:var(--muted2)">(${held.length} lesson${held.length === 1 ? "" : "s"})</span></div>` : ""}
     </div>`;
   if (!r.lessons.length) return head + `<div class="loader">No lessons with earnings in this period</div>`;
 
-  // Grouped by month (UTC, as the scan counts them), each with its subtotal.
+  // Grouped by month (UTC, as the scan counts them), each with the subtotal
+  // to pay — disapproved lessons stay listed but are not in it.
   const byMonth = new Map();
   for (const l of r.lessons) {
     const m = l.endedAt.slice(0, 7);
@@ -3477,22 +3524,89 @@ function payoutLessonsHtml(r, expected) {
     byMonth.get(m).push(l);
   }
   const rows = [...byMonth.entries()].map(([month, lessons]) => {
+    const paid = lessons.filter(l => !l.disapproval);
     const subtotal = {};
-    lessons.forEach(l => subtotal[l.currency] = (subtotal[l.currency] || 0) + l.earningsCents);
-    return `<tr class="month-subtotal"><td colspan="5">${esc(payoutMonthLabel(month, "en-US", "long"))} · ${lessons.length} lesson${lessons.length === 1 ? "" : "s"}</td><td style="text-align:right">${esc(amountsText(subtotal))}</td></tr>` +
-      lessons.map(l => `<tr>
+    paid.forEach(l => subtotal[l.currency] = (subtotal[l.currency] || 0) + l.earningsCents);
+    return `<tr class="month-subtotal"><td colspan="5">${esc(payoutMonthLabel(month, "en-US", "long"))} · ${paid.length} lesson${paid.length === 1 ? "" : "s"}${lessons.length > paid.length ? ` <span style="color:var(--red);font-weight:400">+ ${lessons.length - paid.length} disapproved</span>` : ""}</td><td style="text-align:right">${esc(amountsText(subtotal))}</td>${r.editable ? "<td></td>" : ""}</tr>` +
+      lessons.map(l => {
+        const d = l.disapproval;
+        const why = d ? `<div style="margin-top:4px">${badge("✕ " + (DISAPPROVAL_LABELS[d.reason] || d.reason), "red")}${d.note ? ` <span style="font-size:.72rem">${esc(d.note)}</span>` : ""}<div style="color:var(--muted);font-size:.68rem">${esc(d.by || "")}${d.at ? " · " + esc(fmt(d.at)) : ""}</div></div>` : "";
+        const action = !r.editable ? "" : `<td style="white-space:nowrap">${d
+          ? `<button class="btn-ghost btn-sm" onclick="approveLesson(${jsArg(l.questionId)})">↺ Pay again</button>`
+          : `<button class="btn-ghost btn-sm" onclick="openDisapproveLesson(${jsArg(l.questionId)}, ${jsArg(l.studentName || "")}, ${jsArg(l.endedAt)}, ${l.earningsCents}, ${jsArg(l.currency)})">✕ Disapprove</button>`}</td>`;
+        return `<tr class="${d ? "lesson-disapproved" : ""}">
         <td style="white-space:nowrap" title="Accepted ${esc(fmtFull(Date.parse(l.acceptedAt)))}">${esc(fmtFull(Date.parse(l.endedAt)))}</td>
         <td>${esc(l.studentName || "—")}</td>
-        <td><div>${esc(l.topic || "—")}</div>${l.text ? `<div class="lesson-text" title="${esc(l.text)}">${esc(l.text)}</div>` : ""}</td>
+        <td><div>${esc(l.topic || "—")}</div>${l.text ? `<div class="lesson-text" title="${esc(l.text)}">${esc(l.text)}</div>` : ""}${why}</td>
         <td style="white-space:nowrap" title="Billed ${esc(duration(l.durationSeconds))}">${esc(duration(l.lessonSeconds))}</td>
         <td>${l.studentRating ? "⭐ " + l.studentRating : "—"}</td>
-        <td style="text-align:right;font-weight:600;white-space:nowrap">${esc(amountsText({ [l.currency]: l.earningsCents }))}</td>
-      </tr>`).join("");
+        <td class="lesson-earned" style="text-align:right;font-weight:600;white-space:nowrap">${esc(amountsText({ [l.currency]: l.earningsCents }))}</td>
+        ${action}
+      </tr>`;
+      }).join("");
   }).join("");
   return head + `<div class="table-wrap"><table>
-    <thead><tr><th data-nosort>Ended</th><th data-nosort>Student</th><th data-nosort>Topic / question</th><th data-nosort>Length</th><th data-nosort>Rating</th><th data-nosort style="text-align:right">Earned</th></tr></thead>
+    <thead><tr><th data-nosort>Ended</th><th data-nosort>Student</th><th data-nosort>Topic / question</th><th data-nosort>Length</th><th data-nosort>Rating</th><th data-nosort style="text-align:right">Earned</th>${r.editable ? "<th data-nosort></th>" : ""}</tr></thead>
     <tbody>${rows}</tbody></table></div>`;
 }
+
+// ── Lesson disapproval ────────────────────────────────────────────────────────
+// A lesson ruled out of payment stays in the teacher's history but leaves the
+// amount owed (adminSetLessonDisapproval). Only lessons not yet paid can change.
+let disapproveTarget = null;
+
+function openDisapproveLesson(questionId, student, endedAt, cents, currency) {
+  disapproveTarget = { questionId };
+  document.getElementById("disapprove-lesson-summary").innerHTML =
+    `${esc(fmtFull(Date.parse(endedAt)))} · ${esc(student || "—")} · <strong>${esc(amountsText({ [currency]: cents }))}</strong>`;
+  document.querySelector('input[name="disapprove-reason"][value="testing"]').checked = true;
+  document.getElementById("disapprove-note").value = "";
+  updateDisapproveNote();
+  openModal("lesson-disapprove-modal");
+}
+
+/** "Other" needs a reason in words; a testing question may have a note. */
+function updateDisapproveNote() {
+  const other = document.querySelector('input[name="disapprove-reason"]:checked')?.value === "other";
+  document.getElementById("disapprove-note-label").textContent = other ? "Reason (required)" : "Note (optional)";
+  document.getElementById("disapprove-note").placeholder = other ? "Why is this lesson not paid?" : "";
+}
+
+async function confirmDisapproveLesson() {
+  if (!disapproveTarget) return;
+  const reason = document.querySelector('input[name="disapprove-reason"]:checked')?.value || "testing";
+  const note = document.getElementById("disapprove-note").value.trim();
+  if (reason === "other" && !note) return showToast("Write the reason", "error");
+  try {
+    await call("adminSetLessonDisapproval", { questionId: disapproveTarget.questionId, disapproved: true, reason, note });
+    closeModal("lesson-disapprove-modal");
+    showToast("Lesson disapproved — it will not be paid");
+    await refreshAfterApprovalChange();
+  } catch (e) {
+    showToast(e.message, "error");
+  }
+}
+
+async function approveLesson(questionId) {
+  if (!confirm("Pay for this lesson again? It goes back into the amount owed.")) return;
+  try {
+    await call("adminSetLessonDisapproval", { questionId, disapproved: false });
+    showToast("Lesson will be paid");
+    await refreshAfterApprovalChange();
+  } catch (e) {
+    showToast(e.message, "error");
+  }
+}
+
+/** The amount owed changed: scan again, then reload the list against it. */
+async function refreshAfterApprovalChange() {
+  await scanPayouts();
+  const view = payoutLessonsView;
+  if (!view) return;
+  const t = view.request.teacherUid ? findPayoutTeacher(view.request.teacherUid) : null;
+  await showPayoutLessons(view.title, view.request, view.request.teacherUid ? (t?.amounts || {}) : null);
+}
+
 
 // ── Transfer summary ──────────────────────────────────────────────────────────
 // Everything the scan found, laid out for making the transfers: teachers with a

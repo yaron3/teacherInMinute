@@ -34,6 +34,9 @@ import {
   TeacherUnpaid,
   anyDateToMs,
   inPayoutPeriod,
+  isInPaidPeriod,
+  LESSON_DISAPPROVALS_COLLECTION,
+  parseDisapproval,
   latestPayoutByTeacher,
   lessonFromQuestion,
   parsePaidAmounts,
@@ -161,7 +164,7 @@ export const adminTeacherPayoutScan = onCall({ timeoutSeconds: 300 }, async (req
     rethrowInput(err);
   }
 
-  const [questionSnap, payoutSnap, demoUids] = await Promise.all([
+  const [questionSnap, payoutSnap, demoUids, disapprovalSnap] = await Promise.all([
     firestore
       .collection("questions")
       .where("status", "==", "completed")
@@ -170,11 +173,14 @@ export const adminTeacherPayoutScan = onCall({ timeoutSeconds: 300 }, async (req
       .get(),
     firestore.collection(TEACHER_PAYOUTS_COLLECTION).get(),
     readDemoUserUids(),
+    firestore.collection(LESSON_DISAPPROVALS_COLLECTION).select("teacherUid").get(),
   ]);
 
   const payouts = payoutSnap.docs.map(payoutFromDoc).filter((p): p is PayoutRecordLite => p !== null);
+  const disapproved = new Set(disapprovalSnap.docs.map((d) => d.id));
   const allLessons = questionSnap.docs
-    .map((d) => lessonFromQuestion(d.data(), DEFAULT_CURRENCY))
+    .filter((d) => !disapproved.has(d.id))
+    .map((d) => lessonFromQuestion(d.data(), DEFAULT_CURRENCY, d.id))
     .filter((l): l is PayoutLesson => l !== null);
 
   const keepDemo = includeDemo === true;
@@ -291,8 +297,8 @@ export const adminRecordTeacherPayout = onCall(async (req) => {
     firestore.collection("questions").where("teacherUid", "==", teacherUid).select(...LESSON_FIELDS).get(),
   ]);
   const userDoc = (userSnap.data() ?? {}) as Record<string, unknown>;
-  const lessons = questionSnap.docs
-    .map((d) => lessonFromQuestion(d.data(), DEFAULT_CURRENCY))
+  const allLessons = questionSnap.docs
+    .map((d) => lessonFromQuestion(d.data(), DEFAULT_CURRENCY, d.id))
     .filter((l): l is PayoutLesson => l !== null && l.teacherUid === teacherUid);
   const method = storedPayoutMethod(userDoc);
   const recordedBy = req.auth?.token?.email ?? req.auth?.uid ?? null;
@@ -307,6 +313,21 @@ export const adminRecordTeacherPayout = onCall(async (req) => {
     if (last && last.periodEndMs >= period.periodEndMs) {
       throw new HttpsError("already-exists", `Already paid through ${last.throughMonth}`);
     }
+
+    // Read here, with the payouts, so a lesson disapproved or approved while
+    // this runs cannot slip between the amount and the record.
+    const disapprovalSnap = await tx.get(
+      firestore.collection(LESSON_DISAPPROVALS_COLLECTION).where("teacherUid", "==", teacherUid)
+    );
+    const disapproved = new Set(disapprovalSnap.docs.map((d) => d.id));
+    const lessons = allLessons.filter((l) => !disapproved.has(l.questionId ?? ""));
+    const excludedLessonIds = allLessons
+      .filter(
+        (l) =>
+          disapproved.has(l.questionId ?? "") &&
+          inPayoutPeriod(l.endedAtMs, last?.periodEndMs ?? null, period.periodEndMs)
+      )
+      .map((l) => l.questionId);
 
     const [owed] = summarizeUnpaidEarnings({
       lessons,
@@ -331,6 +352,8 @@ export const adminRecordTeacherPayout = onCall(async (req) => {
       computedAmounts: owed?.amounts ?? {},
       lessonCount: owed?.lessonCount ?? 0,
       minutes: owed?.minutes ?? 0,
+      // Lessons in the period left unpaid because they were disapproved.
+      disapprovedLessonIds: excludedLessonIds,
       paidVia,
       payoutMethod: method ?? null,
       payoutMethodSummary: method ? payoutMethodSummary(method) : "",
@@ -401,19 +424,115 @@ export const adminTeacherPayoutLessons = onCall(async (req) => {
     startMs = latestPayoutByTeacher(payouts).get(teacherUid)?.periodEndMs ?? null;
   }
 
-  const questionSnap = await firestore.collection("questions").where("teacherUid", "==", teacherUid).get();
+  const [questionSnap, disapprovalSnap] = await Promise.all([
+    firestore.collection("questions").where("teacherUid", "==", teacherUid).get(),
+    firestore.collection(LESSON_DISAPPROVALS_COLLECTION).where("teacherUid", "==", teacherUid).get(),
+  ]);
+  const disapprovals = new Map(disapprovalSnap.docs.map((d) => [d.id, d.data()]));
   const questions = questionSnap.docs.map((d) => ({ ...(d.data() as CompletedQuestion), id: d.id }));
   const { lessons: all } = summarizeCompletedQuestions(questions, new Date());
 
   const lessons = all
     .filter((l) => l.earningsCents > 0 && inPayoutPeriod(Date.parse(l.endedAt), startMs, endMs))
-    .map((l) => ({ ...l, currency: l.currency || DEFAULT_CURRENCY }))
+    .map((l) => {
+      const d = disapprovals.get(l.questionId);
+      return {
+        ...l,
+        currency: l.currency || DEFAULT_CURRENCY,
+        disapproval: d
+          ? { reason: d.reason ?? "other", note: d.note ?? "", by: d.disapprovedBy ?? null, at: anyDateToMs(d.disapprovedAt) }
+          : null,
+      };
+    })
     .sort((a, b) => a.endedAt.localeCompare(b.endedAt));
 
+  // What is paid, and what is held back, never added together.
   const totals: Amounts = {};
-  for (const l of lessons) totals[l.currency] = (totals[l.currency] ?? 0) + l.earningsCents;
+  const disapprovedTotals: Amounts = {};
+  for (const l of lessons) {
+    const into = l.disapproval ? disapprovedTotals : totals;
+    into[l.currency] = (into[l.currency] ?? 0) + l.earningsCents;
+  }
 
-  return { teacherUid, payoutId: payoutId || null, throughMonth, startMs, endMs, lessons, totals };
+  return {
+    teacherUid,
+    payoutId: payoutId || null,
+    throughMonth,
+    startMs,
+    endMs,
+    lessons,
+    totals,
+    disapprovedTotals,
+    // A paid period is settled; only lessons still owed can change.
+    editable: !payoutId,
+  };
+});
+
+// ─── adminSetLessonDisapproval ───────────────────────────────────────────────
+
+/**
+ * Rules a lesson out of payment, or back in: `{ questionId, disapproved: true,
+ * reason: "testing" | "other", note }`, or `{ questionId, disapproved: false }`.
+ *
+ * Only for a lesson not yet paid: one in a period a payout already covered is
+ * refused, since the payout record says what was paid for it.
+ */
+export const adminSetLessonDisapproval = onCall(async (req) => {
+  assertAdmin(req);
+  const data = (req.data ?? {}) as Record<string, unknown>;
+  const questionId = text(data.questionId);
+  if (!questionId || questionId.includes("/")) throw new HttpsError("invalid-argument", "questionId required");
+  const disapprove = data.disapproved === true;
+
+  let reason: { reason: string; note: string } | null = null;
+  if (disapprove) {
+    try {
+      reason = parseDisapproval(data);
+    } catch (err) {
+      rethrowInput(err);
+    }
+  }
+
+  const questionSnap = await firestore.collection("questions").doc(questionId).get();
+  const lesson = questionSnap.exists ? lessonFromQuestion(questionSnap.data() ?? {}, DEFAULT_CURRENCY, questionId) : null;
+  if (!lesson) throw new HttpsError("not-found", "No completed lesson with earnings by that id");
+
+  const by = req.auth?.token?.email ?? req.auth?.uid ?? null;
+  const ref = firestore.collection(LESSON_DISAPPROVALS_COLLECTION).doc(questionId);
+  await firestore.runTransaction(async (tx) => {
+    const existing = await tx.get(
+      firestore.collection(TEACHER_PAYOUTS_COLLECTION).where("teacherUid", "==", lesson.teacherUid)
+    );
+    const payouts = existing.docs.map(payoutFromDoc).filter((p): p is PayoutRecordLite => p !== null);
+    const last = latestPayoutByTeacher(payouts).get(lesson.teacherUid) ?? null;
+    if (isInPaidPeriod(lesson.endedAtMs, last)) {
+      throw new HttpsError(
+        "failed-precondition",
+        `This lesson was in a period already paid (through ${last?.throughMonth}); remove that payout first to change it`
+      );
+    }
+    if (disapprove && reason) {
+      tx.set(ref, {
+        questionId,
+        teacherUid: lesson.teacherUid,
+        reason: reason.reason,
+        note: reason.note,
+        earningsCents: lesson.earningsCents,
+        currency: lesson.currency,
+        endedAt: Timestamp.fromMillis(lesson.endedAtMs),
+        disapprovedAt: Timestamp.now(),
+        disapprovedBy: by,
+      });
+    } else {
+      tx.delete(ref);
+    }
+  });
+
+  logger.info(
+    `[payouts] lesson ${questionId} ${disapprove ? `disapproved reason=${reason?.reason}` : "approved"} ` +
+      `teacher=${lesson.teacherUid} by=${by}`
+  );
+  return { questionId, disapproved: disapprove };
 });
 
 // ─── adminListTeacherPayouts ─────────────────────────────────────────────────

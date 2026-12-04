@@ -198,6 +198,14 @@ paid, through the end of a chosen month (default: last month):
   can be removed, to correct a mistake.
 - Clicking a teacher lists the lessons behind the amount, by month; clicking
   a log record lists the lessons that payment covered.
+- In a teacher's lessons, **✕ Disapprove** leaves a lesson out of the amount
+  owed — reason "Testing question" (note optional) or "Other" (reason
+  required). Kept in `lessonPayoutDisapprovals`, apart from `questions` so the
+  teacher cannot read the note. **↺ Pay again** undoes it. Neither is allowed
+  once the lesson's month is paid; a payout record lists the lessons it left
+  out (`disapprovedLessonIds`).
+- **👤 Info** opens the teacher's details, which now offer 🧪 Mark as demo /
+  Unmark demo (also from the Users page).
 - **💸 Transfer summary** lays out the transfers to make: per channel (bank,
   PayPal, Bit) each teacher's transfer details, amount, minutes taught and
   months, with a ✓ Paid button per row; and, apart, the money waiting for
@@ -218,7 +226,7 @@ Before it works on a project:
 - [ ] Deploy the functions, staging first:
 
   ```bash
-  npx firebase deploy --only functions:adminTeacherPayoutScan,functions:adminRecordTeacherPayout,functions:adminListTeacherPayouts,functions:adminTeacherPayoutLessons,functions:adminDeleteTeacherPayout,functions:adminSendPayoutMethodReminder -P staging
+  npx firebase deploy --only functions:adminTeacherPayoutScan,functions:adminRecordTeacherPayout,functions:adminListTeacherPayouts,functions:adminTeacherPayoutLessons,functions:adminSetLessonDisapproval,functions:adminDeleteTeacherPayout,functions:adminSendPayoutMethodReminder -P staging
   ```
 
 - [ ] Signing in to the staging project needs the admin account to exist there

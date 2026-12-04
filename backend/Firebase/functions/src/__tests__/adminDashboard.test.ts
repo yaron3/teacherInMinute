@@ -1697,3 +1697,113 @@ describe("Teacher Payouts — transfer summary", () => {
     expect(lines.find((l) => l.includes("HYPERLINK"))).toContain(`"'=HYPERLINK(""x"")"`);
   });
 });
+
+describe("Teacher Payouts — teacher info and demo", () => {
+  /** The full shape adminGetUserDetail returns, as the detail modal reads it. */
+  const teacherDetail = (firestore: any = {}) => ({
+    auth: { uid: "t-1", email: "dana@example.com", providers: ["google.com"] },
+    firestore: { role: "teacher", fullName: "Dana Levi", ...firestore },
+    teacherDoc: null, purchases: [], questions: [], taughtQuestions: [], ratings: [],
+    messages: [], presence: { status: "offline", subjects: [] }, onlineEntry: null,
+  });
+
+  it("opens the teacher's details from the row without opening the lessons", async () => {
+    const p = await openPayouts({ adminGetUserDetail: teacherDetail() });
+    p.button("#payouts-table tr:nth-child(1)", "👤 Info").click();
+    await p.settle();
+    expect(p.callsTo("adminGetUserDetail")[0].data).toEqual({ uid: "t-1" });
+    expect(p.callsTo("adminTeacherPayoutLessons")).toHaveLength(0);
+    expect(p.$("#user-modal").classList.contains("open")).toBe(true);
+  });
+
+  it("marks the teacher as demo from their details and scans again", async () => {
+    const detail = teacherDetail();
+    const p = await openPayouts({ adminGetUserDetail: detail, adminSetDemoUsers: { updated: 1 } });
+    p.button("#payouts-table tr:nth-child(1)", "👤 Info").click();
+    await p.settle();
+    p.button("#user-modal-body", "🧪 Mark as demo").click();
+    await p.settle();
+    await p.settle();
+    expect(p.callsTo("adminSetDemoUsers")[0].data).toEqual({ uids: ["t-1"], isDemo: true });
+    expect(p.callsTo("adminTeacherPayoutScan")).toHaveLength(2);
+  });
+
+  it("shows a demo teacher as such, with the way back", async () => {
+    const p = await openPayouts({ adminGetUserDetail: teacherDetail({ isDemoUser: true }) });
+    p.button("#payouts-table tr:nth-child(1)", "👤 Info").click();
+    await p.settle();
+    expect(p.$("#user-modal-title").textContent).toContain("demo");
+    expect(p.button("#user-modal-body", "Unmark demo")).toBeDefined();
+  });
+});
+
+describe("Teacher Payouts — disapproving a lesson", () => {
+  const lesson = (id: string, overrides: any = {}) => ({
+    questionId: id, endedAt: "2026-11-03T10:00:00.000Z", acceptedAt: "2026-11-03T09:50:00.000Z", durationSeconds: 300, lessonSeconds: 290,
+    earningsCents: 5000, costCents: 0, currency: "ILS", studentName: "Avi", studentImageURL: "", text: "", topic: "Math",
+    photoUrls: [], studentRating: 0, disapproval: null, ...overrides,
+  });
+  const owedLessons = (lessons: any[], editable = true) => {
+    const totals: any = {}; const disapprovedTotals: any = {};
+    lessons.forEach((l) => { const into = l.disapproval ? disapprovedTotals : totals; into[l.currency] = (into[l.currency] || 0) + l.earningsCents; });
+    return { teacherUid: "t-1", throughMonth: "2026-11", startMs: null, endMs: Date.UTC(2026, 11, 1), lessons, totals, disapprovedTotals, editable };
+  };
+
+  async function openLessons(reply: any, extra: Record<string, any> = {}) {
+    const p = await openPayouts({ adminTeacherPayoutLessons: reply, adminSetLessonDisapproval: { ok: true }, ...extra });
+    p.$("#payouts-table tr").click();
+    await p.settle();
+    return p;
+  }
+
+  it("disapproves as a testing question by default, then scans and reloads", async () => {
+    const p = await openLessons(owedLessons([lesson("q1"), lesson("q2")]));
+    p.button("#payout-lessons-body tbody tr:nth-child(2)", "✕ Disapprove").click();
+    expect(p.$("#lesson-disapprove-modal").classList.contains("open")).toBe(true);
+    expect(p.$("#disapprove-note-label").textContent).toBe("Note (optional)");
+    p.button("#lesson-disapprove-modal", "✕ Don't pay").click();
+    await p.settle(); await p.settle(); await p.settle();
+
+    expect(p.callsTo("adminSetLessonDisapproval")[0].data).toEqual({ questionId: "q1", disapproved: true, reason: "testing", note: "" });
+    expect(p.callsTo("adminTeacherPayoutScan")).toHaveLength(2);
+    expect(p.callsTo("adminTeacherPayoutLessons")).toHaveLength(2);
+  });
+
+  it("requires a reason in words for Other", async () => {
+    const p = await openLessons(owedLessons([lesson("q1")]));
+    p.button("#payout-lessons-body tbody tr:nth-child(2)", "✕ Disapprove").click();
+    (p.$('input[name="disapprove-reason"][value="other"]') as HTMLInputElement).checked = true;
+    p.window.updateDisapproveNote();
+    expect(p.$("#disapprove-note-label").textContent).toBe("Reason (required)");
+
+    p.button("#lesson-disapprove-modal", "✕ Don't pay").click();
+    await p.settle();
+    expect(p.callsTo("adminSetLessonDisapproval")).toHaveLength(0);
+
+    (p.$("#disapprove-note") as HTMLTextAreaElement).value = "Duplicate of an earlier lesson";
+    p.button("#lesson-disapprove-modal", "✕ Don't pay").click();
+    await p.settle();
+    expect(p.callsTo("adminSetLessonDisapproval")[0].data).toMatchObject({ reason: "other", note: "Duplicate of an earlier lesson" });
+  });
+
+  it("lists a disapproved lesson with its reason, out of the totals, and can pay it again", async () => {
+    const held = lesson("q2", { studentName: "Maya", earningsCents: 3000, disapproval: { reason: "other", note: "Duplicate", by: "a@x", at: 1 } });
+    const p = await openLessons(owedLessons([lesson("q1"), held]));
+    const body = p.$("#payout-lessons-body").textContent!;
+    expect(body).toContain("To pay₪50.00");
+    expect(body).toContain("Disapproved — not paid₪30.00");
+    expect(body).toContain("+ 1 disapproved");
+    expect(body).toContain("✕ Other");
+    expect(body).toContain("Duplicate");
+    expect(p.$("#payout-lessons-body tr.lesson-disapproved")).not.toBeNull();
+
+    p.button("#payout-lessons-body tr.lesson-disapproved", "↺ Pay again").click();
+    await p.settle();
+    expect(p.callsTo("adminSetLessonDisapproval")[0].data).toEqual({ questionId: "q2", disapproved: false });
+  });
+
+  it("offers no changes for lessons a recorded payout covered", async () => {
+    const p = await openLessons(owedLessons([lesson("q1")], false));
+    expect(p.$("#payout-lessons-body").textContent).not.toContain("Disapprove");
+  });
+});

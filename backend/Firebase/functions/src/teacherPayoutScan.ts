@@ -26,12 +26,18 @@ import { monthKey } from "./payoutSchedule";
 
 export const TEACHER_PAYOUTS_COLLECTION = "teacherPayouts";
 export const PAYOUT_NOTICES_COLLECTION = "teacherPayoutNotices";
+/** Lessons an admin ruled out of payment, one document per question id. Kept
+ *  apart from `questions`, which the teacher can read, so the admin's reason
+ *  stays private and no lesson write path can clear it. */
+export const LESSON_DISAPPROVALS_COLLECTION = "lessonPayoutDisapprovals";
 
 /** Money per currency, in minor units (agorot, cents). */
 export type Amounts = Record<string, number>;
 
 /** One settled lesson, reduced to what the scan needs. */
 export interface PayoutLesson {
+  /** The question's document id — what a disapproval is keyed by. */
+  questionId?: string;
   teacherUid: string;
   endedAtMs: number;
   earningsCents: number;
@@ -156,7 +162,8 @@ export function anyDateToMs(value: unknown): number | null {
  */
 export function lessonFromQuestion(
   data: Record<string, unknown>,
-  defaultCurrency: string
+  defaultCurrency: string,
+  questionId = ""
 ): PayoutLesson | null {
   if (data.status !== "completed") return null;
   const teacherUid = typeof data.teacherUid === "string" ? data.teacherUid.trim() : "";
@@ -178,7 +185,34 @@ export function lessonFromQuestion(
   const seconds = Math.floor(Number(data.durationSeconds));
   const minutes = Number.isFinite(seconds) && seconds > 0 ? Math.max(1, Math.round(seconds / 60)) : 0;
 
-  return { teacherUid, endedAtMs, earningsCents, currency, minutes };
+  return { questionId, teacherUid, endedAtMs, earningsCents, currency, minutes };
+}
+
+export const DISAPPROVAL_REASONS = ["testing", "other"] as const;
+export type DisapprovalReason = (typeof DISAPPROVAL_REASONS)[number];
+export const DISAPPROVAL_NOTE_MAX = 500;
+
+/**
+ * Why a lesson is not paid: a testing question, or something else the admin
+ * describes. "Other" needs the description; a testing question may carry one.
+ */
+export function parseDisapproval(input: unknown): { reason: DisapprovalReason; note: string } {
+  const data = (input ?? {}) as Record<string, unknown>;
+  const reason = typeof data.reason === "string" ? data.reason.trim().toLowerCase() : "";
+  if (!(DISAPPROVAL_REASONS as readonly string[]).includes(reason)) {
+    throw new PayoutInputError("Choose why the lesson is not paid");
+  }
+  const note = typeof data.note === "string" ? data.note.trim() : "";
+  if (reason === "other" && !note) throw new PayoutInputError("Describe why the lesson is not paid");
+  if (note.length > DISAPPROVAL_NOTE_MAX) throw new PayoutInputError("The reason is too long");
+  return { reason: reason as DisapprovalReason, note };
+}
+
+/** Whether a lesson that ended at `endedAtMs` was in a period already paid —
+ *  then its approval is settled history, and changing it would leave the log
+ *  out of step with the lessons it paid for. */
+export function isInPaidPeriod(endedAtMs: number, lastPayout: PayoutRecordLite | null): boolean {
+  return lastPayout !== null && endedAtMs < lastPayout.periodEndMs;
 }
 
 function addAmount(amounts: Amounts, currency: string, cents: number): void {

@@ -73,6 +73,7 @@ export {
   adminRecordTeacherPayout,
   adminListTeacherPayouts,
   adminTeacherPayoutLessons,
+  adminSetLessonDisapproval,
   adminDeleteTeacherPayout,
   adminSendPayoutMethodReminder,
 } from "./teacherPayouts";
