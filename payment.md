@@ -202,12 +202,13 @@ paid, through the end of a chosen month (default: last month):
 
 Before it works on a project:
 
-- [ ] Set the payments mailbox login in the git-ignored `functions/.env`:
-      `PAYMENTS_SMTP_USER`, `PAYMENTS_SMTP_PASS`, and optionally
-      `PAYMENTS_SMTP_FROM` (default `Payments <payments@moreh-lerega.co.il>`).
-      The server is shared by every moreh-lerega.co.il mailbox, so it comes
-      from `SUPPORT_SMTP_HOST`/`PORT` (else `SMTP_HOST`/`PORT`);
-      `PAYMENTS_SMTP_HOST`/`PORT` override it only if that changes.
+- [x] Sender: `payments@moreh-lerega.co.il` is a verified Brevo sender
+      (DKIM and DMARC on moreh-lerega.co.il) on the same account as the other
+      addresses. Nothing to configure: notices reuse the support SMTP account
+      (`SUPPORT_SMTP_*`, else `SMTP_*`) and send as
+      `Payments <payments@moreh-lerega.co.il>`. `PAYMENTS_SMTP_FROM` changes the
+      name shown; `PAYMENTS_SMTP_HOST`/`PORT`/`USER`/`PASS` would set a separate
+      account.
 - [ ] Deploy the functions, staging first:
 
   ```bash

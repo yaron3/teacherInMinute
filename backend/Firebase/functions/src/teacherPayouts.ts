@@ -244,7 +244,7 @@ export const adminTeacherPayoutScan = onCall({ timeoutSeconds: 300 }, async (req
     truncated: questionSnap.size >= MAX_SCANNED_LESSONS,
     smtpConfigured: (() => {
       const smtp = paymentsSmtpConfig();
-      return Boolean(smtp.host && smtp.user && smtp.pass);
+      return Boolean(smtp.host && smtp.pass);
     })(),
   };
 });
@@ -426,10 +426,10 @@ export const adminSendPayoutMethodReminder = onCall(async (req) => {
   }
 
   const smtp = paymentsSmtpConfig();
-  if (!smtp.host || !smtp.user || !smtp.pass) {
+  if (!smtp.host || !smtp.pass) {
     throw new HttpsError(
       "failed-precondition",
-      "Payments email is not configured (PAYMENTS_SMTP_USER and PAYMENTS_SMTP_PASS)"
+      "Email is not configured on this project (SUPPORT_SMTP_* or SMTP_*: host, user and key)"
     );
   }
 

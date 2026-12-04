@@ -9,12 +9,13 @@
 // from the support address: SUPPORT_SMTP_HOST, SUPPORT_SMTP_PORT,
 // SUPPORT_SMTP_USER, SUPPORT_SMTP_PASS, SUPPORT_SMTP_FROM.
 //
-// Teacher payout notices (the admin console's Teacher Payouts page) go out
-// from the payments mailbox: PAYMENTS_SMTP_USER, PAYMENTS_SMTP_PASS and
-// optionally PAYMENTS_SMTP_FROM (default: PAYMENTS_FROM_ADDRESS below). Every
-// moreh-lerega.co.il mailbox is on the same mail server, so the server is the
-// support account's (SUPPORT_SMTP_HOST/PORT), else the default one
-// (SMTP_HOST/PORT); PAYMENTS_SMTP_HOST/PORT override it if that ever changes.
+// Teacher payout notices (the admin console's Teacher Payouts page) are sent
+// as PAYMENTS_FROM_ADDRESS below. Mail goes through Brevo, where every
+// moreh-lerega.co.il sender is verified on one account and sends with one SMTP
+// login, so they reuse the support account (SUPPORT_SMTP_*), else the default
+// one (SMTP_*) — server, port, login and key together — and only the sender
+// changes. PAYMENTS_SMTP_HOST/PORT/USER/PASS set a separate account instead;
+// PAYMENTS_SMTP_FROM changes the sender.
 
 import * as nodemailer from "nodemailer";
 import { logger } from "firebase-functions";
@@ -53,20 +54,17 @@ export const supportSmtpConfig = () => smtpConfigFromEnv("SUPPORT_SMTP_");
 
 export const PAYMENTS_FROM_ADDRESS = "payments@moreh-lerega.co.il";
 
-/** The payments mailbox: its own login, on the domain's shared server. The
- *  port goes with whichever host was found, so a host is never paired with
- *  another server's port. `from` falls back to the payments address rather
- *  than to the login, so it always sends as payments@. */
+/** The account payout notices are sent through, always as the payments
+ *  address. One account is taken whole — the first of payments, support and
+ *  default that has a host — so a host is never paired with another account's
+ *  port or key. `from` is never the login: on Brevo that is the relay's
+ *  `…@smtp-brevo.com` name, not a mailbox. */
 export function paymentsSmtpConfig(): SmtpConfig {
-  const env = (key: string) => process.env[key] || undefined;
-  const serverPrefix = ["PAYMENTS_SMTP_", "SUPPORT_SMTP_", "SMTP_"].find((p) => env(`${p}HOST`));
-  return {
-    host: serverPrefix ? env(`${serverPrefix}HOST`) : undefined,
-    port: Number((serverPrefix && env(`${serverPrefix}PORT`)) ?? 587),
-    user: env("PAYMENTS_SMTP_USER"),
-    pass: env("PAYMENTS_SMTP_PASS"),
-    from: env("PAYMENTS_SMTP_FROM") ?? `Payments <${PAYMENTS_FROM_ADDRESS}>`,
-  };
+  const prefix = ["PAYMENTS_SMTP_", "SUPPORT_SMTP_", "SMTP_"].find((p) => process.env[`${p}HOST`]);
+  const account = prefix
+    ? smtpConfigFromEnv(prefix)
+    : { host: undefined, port: 587, user: undefined, pass: undefined, from: undefined };
+  return { ...account, from: process.env.PAYMENTS_SMTP_FROM || `Payments <${PAYMENTS_FROM_ADDRESS}>` };
 }
 
 /**

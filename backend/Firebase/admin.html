@@ -3192,7 +3192,7 @@ function renderPayoutScan() {
     `Scanned ${scan.scannedLessons} completed lessons · ${fmt(scan.scannedAt)}`;
 
   const notices = [];
-  if (!scan.smtpConfigured) notices.push("Payments email is not configured on this project (PAYMENTS_SMTP_USER and PAYMENTS_SMTP_PASS) — reminders cannot be sent.");
+  if (!scan.smtpConfigured) notices.push("Email is not configured on this project (SUPPORT_SMTP_* or SMTP_* in the functions' env) — reminders cannot be sent.");
   if (scan.truncated) notices.push("The scan hit its lesson limit; totals may be incomplete.");
   document.getElementById("payout-notice").innerHTML = notices.map(n => `<div class="notice-banner">⚠ ${esc(n)}</div>`).join("");
 
