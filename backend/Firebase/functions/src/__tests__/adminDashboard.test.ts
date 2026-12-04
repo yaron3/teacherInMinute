@@ -1633,3 +1633,67 @@ describe("Teacher Payouts — lessons behind an amount", () => {
     expect(p.$("#payout-lessons-body").textContent).toContain("Avi");
   });
 });
+
+describe("Teacher Payouts — transfer summary", () => {
+  const bank = { type: "bank", bankCode: "12", bankName: "Bank Hapoalim", branchNumber: "532", accountNumber: "123456", accountHolderName: "Noa Cohen" };
+  const scan = () => payoutScanResult([
+    owedTeacher(), // no account, ₪842.50, 263 min
+    owedTeacher({
+      teacherUid: "t-2", name: "Noa Cohen", email: "noa@example.com", amounts: { ILS: 12000 }, minutes: 45, lessonCount: 8,
+      months: [{ monthId: "2026-11", amounts: { ILS: 12000 }, lessonCount: 8, minutes: 45 }], payoutMethod: bank,
+    }),
+    owedTeacher({
+      teacherUid: "t-3", name: "=HYPERLINK(\"x\")", email: "pp@example.com", amounts: { USD: 15600 }, minutes: 70, lessonCount: 12,
+      months: [{ monthId: "2026-11", amounts: { USD: 15600 }, lessonCount: 12, minutes: 70 }],
+      payoutMethod: { type: "paypal", email: "pp@example.com", verified: true },
+    }),
+  ]);
+
+  it("shows on the page how much waits for payout details", async () => {
+    const p = await openPayouts({ adminTeacherPayoutScan: scan() });
+    expect(p.$("#payout-stats").textContent).toContain("₪842.50 waiting for their details");
+    expect((p.$("#payout-summary-btn") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("groups transfers by channel with their details, and totals what is ready and waiting", async () => {
+    const p = await openPayouts({ adminTeacherPayoutScan: scan() });
+    p.$("#payout-summary-btn").click();
+    expect(p.$("#payout-summary-modal").classList.contains("open")).toBe(true);
+    const body = p.$("#payout-summary-body").textContent!;
+    expect(body).toContain("Ready to transfer");
+    expect(body).toContain("₪120.00 + $156.00");
+    expect(body).toContain("Waiting for payout details");
+    expect(body).toContain("Bank transfers");
+    expect(body).toContain("Branch 532");
+    expect(body).toContain("Account 123456");
+    expect(body).toContain("Holder: Noa Cohen");
+    expect(body).toContain("45 min");
+    expect(body).toContain("Oct 2026, Nov 2026"); // the waiting teacher's months
+    expect(body).toContain("pp@example.com");
+  });
+
+  it("copies the whole summary as text", async () => {
+    const p = await openPayouts({ adminTeacherPayoutScan: scan() });
+    const text: string = p.window.payoutSummaryText();
+    expect(text).toContain("Ready to transfer: ₪120.00 + $156.00 (2)");
+    expect(text).toContain("Waiting for payout details: ₪842.50 (1)");
+    expect(text).toContain("1. Noa Cohen — ₪120.00 — Bank Hapoalim (12) · Branch 532 · Account 123456 · Noa Cohen — 45 min — Nov 2026");
+    expect(text).toContain("- Dana Levi (dana@example.com) — ₪842.50 — 263 min — Oct 2026, Nov 2026");
+  });
+
+  it("exports a CSV a spreadsheet cannot run a name from", async () => {
+    const p = await openPayouts({ adminTeacherPayoutScan: scan() });
+    let csv = "";
+    p.window.Blob = class { constructor(parts: string[]) { csv = parts.join(""); } };
+    p.window.URL.createObjectURL = () => "blob:x";
+    p.window.URL.revokeObjectURL = () => undefined;
+    p.window.HTMLAnchorElement.prototype.click = () => undefined;
+    p.window.downloadPayoutSummaryCsv();
+
+    const lines = csv.replace(/^﻿/, "").split("\n");
+    expect(lines[0]).toContain("Account number");
+    expect(lines.find((l) => l.includes("Noa Cohen"))).toContain("Ready,bank,Noa Cohen,noa@example.com,Bank Hapoalim,12,532,123456,Noa Cohen,,,120.00,ILS,45,8,2026-11");
+    expect(lines.find((l) => l.includes("Dana Levi"))).toContain("Waiting for details");
+    expect(lines.find((l) => l.includes("HYPERLINK"))).toContain(`"'=HYPERLINK(""x"")"`);
+  });
+});

@@ -198,6 +198,10 @@ paid, through the end of a chosen month (default: last month):
   can be removed, to correct a mistake.
 - Clicking a teacher lists the lessons behind the amount, by month; clicking
   a log record lists the lessons that payment covered.
+- **💸 Transfer summary** lays out the transfers to make: per channel (bank,
+  PayPal, Bit) each teacher's transfer details, amount, minutes taught and
+  months, with a ✓ Paid button per row; and, apart, the money waiting for
+  teachers to add an account. Copy it as text or download it as CSV.
 - A teacher with no bank / PayPal / Bit account can be emailed (Hebrew or
   English template, editable) from `payments@moreh-lerega.co.il`. Sends are
   logged in `teacherPayoutNotices`.
