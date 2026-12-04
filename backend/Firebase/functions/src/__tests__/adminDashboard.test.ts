@@ -1519,6 +1519,29 @@ describe("Teacher Payouts", () => {
     expect(p.callsTo("adminListTeacherPayouts").length).toBeGreaterThanOrEqual(2);
   });
 
+  it("notifies the teacher by default and says what reached them", async () => {
+    const p = await openPayouts({ adminRecordTeacherPayout: { payout: {}, notified: { inbox: true, devices: 2, devicesSent: 1 } } });
+    p.button("#payouts-table tr:nth-child(2)", "✓ Mark paid").click();
+    expect((p.$("#payout-notify") as HTMLInputElement).checked).toBe(true);
+    p.button("#payout-modal", "✓ Record payment").click();
+    await p.settle();
+    expect(p.callsTo("adminRecordTeacherPayout")[0].data.notifyTeacher).toBe(true);
+    expect(p.$("#toast").textContent).toContain("🔔 message sent · push to 1 device");
+  });
+
+  it("records an old payment quietly when unticked, and ticks it again next time", async () => {
+    const p = await openPayouts({ adminRecordTeacherPayout: { payout: {}, notified: null } });
+    p.button("#payouts-table tr:nth-child(2)", "✓ Mark paid").click();
+    (p.$("#payout-notify") as HTMLInputElement).checked = false;
+    p.button("#payout-modal", "✓ Record payment").click();
+    await p.settle();
+    expect(p.callsTo("adminRecordTeacherPayout")[0].data.notifyTeacher).toBe(false);
+    expect(p.$("#toast").textContent).not.toContain("🔔");
+
+    p.button("#payouts-table tr:nth-child(1)", "✓ Mark paid").click();
+    expect((p.$("#payout-notify") as HTMLInputElement).checked).toBe(true);
+  });
+
   it("asks before recording an amount that differs from what is owed", async () => {
     const p = await openPayouts({ adminRecordTeacherPayout: { payout: {} } });
     p.confirm.mockReturnValueOnce(false);

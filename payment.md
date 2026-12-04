@@ -232,8 +232,16 @@ paid, through the end of a chosen month (default: last month):
   teacher's recorded payouts (date, amount, months, where it went; never the
   admin's note, reference or who recorded it), and each month's `paidDate`.
   Income and Payments shows a **Payments Received** card, a **Paid on …**
-  badge on each paid month, and the Next Payment card says **Paid on …** once
-  its month is paid.
+  badge on each paid month. The Next Payment card always shows the first
+  month not yet paid: November paid on 4 December moves it on to December,
+  paid 9 January (`nextUnpaidPayout`).
+- **Mark paid notifies the teacher** (the "Notify the teacher" box, on by
+  default; untick it to record an old payment quietly): a "Payment sent"
+  message in the app's 🔔 (`users/{uid}/incomingMessages/payout-{payoutId}`,
+  English and Hebrew) and a push in the language their app runs in, saying
+  the amount, the months, the date and the account it went to. Sent whatever
+  their announcements setting, as it is about their own money. Undoing the
+  payout removes the 🔔 message; a delivered push cannot be taken back.
 
 Before it works on a project:
 

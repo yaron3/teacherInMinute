@@ -234,27 +234,11 @@ struct TeacherEarningsView: View {
                 BrandRule()
 
                 paymentRow(icon: "banknote", value: viewModel.formattedEarnings(viewModel.nextPaymentCents))
-                if viewModel.isNextPaymentPaid {
-                    paidRow(viewModel.paidOnText(viewModel.nextPaymentPaidDate))
-                        .accessibilityIdentifier("earnings_next_payment_paid")
-                } else {
-                    paymentRow(icon: "calendar", value: viewModel.nextPaymentDate)
-                }
+                paymentRow(icon: "calendar", value: viewModel.nextPaymentDate)
                 if let method = viewModel.payoutMethod {
                     paymentRow(icon: method.type.systemImage, value: viewModel.payoutMethodSummary)
                 }
             }
-        }
-    }
-
-    /// The payment has gone out: said in the success colour, with a tick.
-    func paidRow(_ text: String) -> some View {
-        HStack(spacing: 10) {
-            Text(text)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(theme.brandSuccess)
-            Spacer()
-            PlatformIcon(systemName: "checkmark.circle.fill", size: 16, weight: .regular, color: theme.brandSuccess)
         }
     }
 

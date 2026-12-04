@@ -300,11 +300,9 @@ struct EarningsNextPayment {
   let amountCents: Int
   /// Payout day as "yyyy-MM-dd"; formatted for display by the view model.
   let payoutDate: String
-  /// "yyyy-MM" of the earnings period this payout covers.
+  /// "yyyy-MM" of the earnings period this payout covers — the first month
+  /// not yet paid, so it moves on once a payout is recorded.
   let periodMonthId: String
-  /// The day that month was paid, "yyyy-MM-dd", once it has been; empty
-  /// until then.
-  let paidDate: String
 }
 
 /// A payout an admin recorded as sent to the teacher (the admin console's
@@ -824,8 +822,7 @@ final class FunctionsService {
       nextPayment = EarningsNextPayment(
         amountCents: Self.intValue(payment["amountCents"]) ?? 0,
         payoutDate: payoutDate,
-        periodMonthId: payment["periodMonthId"] as? String ?? "",
-        paidDate: payment["paidDate"] as? String ?? ""
+        periodMonthId: payment["periodMonthId"] as? String ?? ""
       )
     }
 

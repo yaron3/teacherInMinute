@@ -18,6 +18,8 @@
 import { Timestamp } from "firebase-admin/firestore";
 
 import type { RewardRole } from "./emailRewards";
+import type { PayoutMethod } from "./payoutMethod";
+import { findBankByCode } from "./israeliBanks";
 
 export interface InboxMessage {
   title: string;
@@ -100,5 +102,95 @@ export function signupMinutesMessage(minutes: number): InboxMessage {
     text: `Welcome! ${minutes} free minutes were added to your account for signing up.`,
     titleHe: `נוספו ${minutes} דקות חינם`,
     textHe: `ברוך/ה הבא/ה! ${minutes} דקות חינם נוספו לחשבון שלך על ההרשמה.`,
+  };
+}
+
+// ─── Payout sent ─────────────────────────────────────────────────────────────
+
+/** One message per payout, so recording it again (after an undo) replaces it
+ *  and removing the payout can remove its message. */
+export function payoutInboxId(payoutId: string): string {
+  return `payout-${payoutId}`;
+}
+
+export interface PayoutSentInput {
+  /** Minor units per currency. */
+  amounts: Record<string, number>;
+  /** "yyyy-MM" months the payout covered. */
+  months: string[];
+  throughMonth: string;
+  /** "yyyy-MM-dd", the day it was sent. */
+  paidDate: string;
+  /** Where it went, when known: only passed when it was sent to the method on
+   *  file, so the message never names an account the money did not go to. */
+  method: PayoutMethod | null;
+}
+
+export interface PayoutSentMessage {
+  inbox: InboxMessage;
+  /** A shorter text for the push, in the language the teacher's app runs in. */
+  push: { en: { title: string; body: string }; he: { title: string; body: string } };
+}
+
+type Lang = "en" | "he";
+const LOCALES: Record<Lang, string> = { en: "en-GB", he: "he-IL" };
+
+function moneyText(amounts: Record<string, number>, lang: Lang): string {
+  const entries = Object.entries(amounts).filter(([, cents]) => cents > 0);
+  return entries
+    .map(([currency, cents]) =>
+      new Intl.NumberFormat(LOCALES[lang], { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100)
+    )
+    .join(" + ");
+}
+
+function monthLabel(monthId: string, lang: Lang): string {
+  const [year, month] = monthId.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString(LOCALES[lang], { month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+function dayLabel(isoDay: string, lang: Lang): string {
+  return new Date(`${isoDay}T12:00:00Z`).toLocaleDateString(LOCALES[lang], { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+function destinationText(method: PayoutMethod | null, lang: Lang): string {
+  if (!method) return "";
+  if (method.type === "bank") {
+    const name = lang === "he" ? findBankByCode(method.bankCode)?.nameHe ?? method.bankName : method.bankName;
+    return `${name} ••••${method.accountNumber.slice(-4)}`;
+  }
+  if (method.type === "bit") return `Bit ${method.phone}`;
+  return `PayPal ${method.email}`;
+}
+
+/** Written as an admin records a payout (adminRecordTeacherPayout). */
+export function payoutSentMessage(input: PayoutSentInput): PayoutSentMessage {
+  const months = (input.months.length ? input.months : [input.throughMonth]).filter((m) => /^\d{4}-\d{2}$/.test(m)).sort();
+  const [first, last] = [months[0], months[months.length - 1]];
+
+  const amountEn = moneyText(input.amounts, "en");
+  const amountHe = moneyText(input.amounts, "he");
+  const periodEn = months.length > 1 ? `from ${monthLabel(first, "en")} to ${monthLabel(last, "en")}` : `in ${monthLabel(first, "en")}`;
+  const periodHe = months.length > 1 ? `בחודשים ${monthLabel(first, "he")} – ${monthLabel(last, "he")}` : `בחודש ${monthLabel(first, "he")}`;
+  const toEn = destinationText(input.method, "en");
+  const toHe = destinationText(input.method, "he");
+  const titleEn = `Payment sent: ${amountEn}`;
+  const titleHe = `התשלום נשלח: ${amountHe}`;
+
+  return {
+    inbox: {
+      title: titleEn,
+      text:
+        `We sent you ${amountEn} for your teaching ${periodEn}, on ${dayLabel(input.paidDate, "en")}` +
+        `${toEn ? `, to ${toEn}` : ""}. It may take a few business days to reach your account.`,
+      titleHe,
+      textHe:
+        `שלחנו לך ${amountHe} עבור ההוראה ${periodHe}, בתאריך ${dayLabel(input.paidDate, "he")}` +
+        `${toHe ? `, אל ${toHe}` : ""}. ייתכן שיעברו כמה ימי עסקים עד שהכסף יגיע לחשבון.`,
+    },
+    push: {
+      en: { title: titleEn, body: `For your teaching ${periodEn}. It's on its way${toEn ? ` to ${toEn}` : ""}.` },
+      he: { title: titleHe, body: `עבור ההוראה ${periodHe}. הכסף בדרך${toHe ? ` אל ${toHe}` : ""}.` },
+    },
   };
 }

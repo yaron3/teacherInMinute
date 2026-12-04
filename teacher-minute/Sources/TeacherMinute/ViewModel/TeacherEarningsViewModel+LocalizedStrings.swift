@@ -21,8 +21,7 @@ extension TeacherEarningsViewModel {
     // MARK: Payments sent
     var paymentsReceivedTitle: String { LocalizationSupport.localized("Payments Received") }
 
-    /// "Paid on 9 Dec 2026" — on the next-payment card, a paid month and each
-    /// payment received.
+    /// "Paid on 9 Dec 2026" — on a paid month and on each payment received.
     func paidOnText(_ date: String) -> String {
         String(format: LocalizationSupport.localized("Paid on %@"), date)
     }

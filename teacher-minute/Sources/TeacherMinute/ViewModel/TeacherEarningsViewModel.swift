@@ -94,12 +94,6 @@ final class TeacherEarningsViewModel {
     /// 9 April). `nil` until the summary loads.
     var nextPaymentCents: Int = 0
     var nextPaymentDate: String = ""
-    /// When the next payment's month was paid, once it has been — the card
-    /// then says so instead of promising a date. Empty until then.
-    var nextPaymentPaidDate: String = ""
-
-    var isNextPaymentPaid: Bool { !nextPaymentPaidDate.isEmpty }
-
     /// Payouts already sent, newest first, recorded in the admin console.
     var payouts: [PayoutRecordSummary] = []
 
@@ -362,11 +356,9 @@ final class TeacherEarningsViewModel {
         if let payment = summary.nextPayment {
             nextPaymentCents = payment.amountCents
             nextPaymentDate = Self.payoutDateText(payment.payoutDate)
-            nextPaymentPaidDate = payment.paidDate.isEmpty ? "" : Self.payoutDateText(payment.paidDate)
         } else {
             nextPaymentCents = 0
             nextPaymentDate = ""
-            nextPaymentPaidDate = ""
         }
 
         payouts = summary.payouts.map { payout in

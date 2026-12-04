@@ -1062,6 +1062,10 @@
       </div>
       <div class="form-group"><label>Reference (transfer / transaction ID — optional)</label><input id="payout-reference" maxlength="200"></div>
       <div class="form-group"><label>Note (optional)</label><textarea id="payout-note" rows="2" maxlength="1000"></textarea></div>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-size:.85rem;color:var(--text);margin-bottom:14px">
+        <input type="checkbox" id="payout-notify" checked style="width:auto;margin-top:3px">
+        <span>Notify the teacher<br><span style="font-size:.75rem;color:var(--muted2)">A "payment sent" message in the app's 🔔 and a push notification, in their language. Untick to record an old payment quietly.</span></span>
+      </label>
       <div style="font-size:.75rem;color:var(--muted2)">
         Recording this closes the period: the next scan starts after <strong id="payout-modal-through"></strong>.
         The log keeps the amount owed beside the amount you enter.
@@ -3390,6 +3394,7 @@ function openPayoutModal(uid) {
   document.getElementById("payout-via").value = t.payoutMethod?.type || "other";
   document.getElementById("payout-reference").value = "";
   document.getElementById("payout-note").value = "";
+  document.getElementById("payout-notify").checked = true;
   openModal("payout-modal");
 }
 
@@ -3404,7 +3409,7 @@ async function confirmRecordPayout() {
   if (!sameAmounts(entered, t.amounts) &&
       !confirm(`The amount entered (${text}) differs from what is owed (${amountsText(t.amounts)}). Record it anyway?`)) return;
   try {
-    await call("adminRecordTeacherPayout", {
+    const r = await call("adminRecordTeacherPayout", {
       teacherUid: t.teacherUid,
       throughMonth: payoutScan.throughMonth,
       paidDate,
@@ -3412,9 +3417,10 @@ async function confirmRecordPayout() {
       paidVia: document.getElementById("payout-via").value,
       reference: document.getElementById("payout-reference").value,
       note: document.getElementById("payout-note").value,
+      notifyTeacher: document.getElementById("payout-notify").checked,
     });
     closeModal("payout-modal");
-    showToast(`Recorded ${text} to ${t.name || t.email || "teacher"}`);
+    showToast(`Recorded ${text} to ${t.name || t.email || "teacher"}${payoutNotifiedText(r?.notified)}`, r?.notified && !r.notified.inbox ? "error" : undefined);
     payoutScan.teachers = payoutScan.teachers.filter(x => x.teacherUid !== t.teacherUid);
     payoutScan.paidUpCount += 1;
     renderPayoutScan();
@@ -3423,6 +3429,15 @@ async function confirmRecordPayout() {
   } catch (e) {
     showToast(e.message, "error");
   }
+}
+
+/** What reached the teacher about a recorded payout, for the toast. */
+function payoutNotifiedText(n) {
+  if (!n) return "";
+  const parts = [n.inbox ? "🔔 message sent" : "🔔 message failed"];
+  if (n.devicesSent) parts.push(`push to ${n.devicesSent} device${n.devicesSent === 1 ? "" : "s"}`);
+  else parts.push(n.devices ? "push not delivered" : "no device for push");
+  return ` · ${parts.join(" · ")}`;
 }
 
 /** The reminder, in the teacher's language, naming the amount and months owed. */

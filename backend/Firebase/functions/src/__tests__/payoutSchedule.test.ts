@@ -5,7 +5,7 @@
  * March's earnings are paid on 9 April. Pure date math, no Firebase calls.
  */
 
-import { nextPayoutFor, PAYOUT_DAY_OF_MONTH } from "../payoutSchedule";
+import { nextPayoutFor, nextUnpaidPayout, PAYOUT_DAY_OF_MONTH } from "../payoutSchedule";
 
 const at = (iso: string) => new Date(`${iso}T12:00:00Z`);
 
@@ -46,5 +46,26 @@ describe("nextPayoutFor", () => {
       const payout = nextPayoutFor(at(day));
       expect(payout.payoutDate.endsWith(`-${String(PAYOUT_DAY_OF_MONTH).padStart(2, "0")}`)).toBe(true);
     }
+  });
+});
+
+describe("nextUnpaidPayout", () => {
+  const at = (iso: string) => new Date(`${iso}T12:00:00Z`);
+
+  it("is the scheduled payout while that month is unpaid", () => {
+    expect(nextUnpaidPayout(at("2026-12-04"), null)).toEqual(nextPayoutFor(at("2026-12-04")));
+    expect(nextUnpaidPayout(at("2026-12-04"), "2026-10")).toMatchObject({ periodMonthId: "2026-11", payoutDate: "2026-12-09" });
+  });
+
+  it("moves on to the next month once the scheduled one is paid", () => {
+    expect(nextUnpaidPayout(at("2026-12-04"), "2026-11")).toMatchObject({ periodMonthId: "2026-12", payoutDate: "2027-01-09" });
+  });
+
+  it("rolls over the year", () => {
+    expect(nextUnpaidPayout(at("2027-01-05"), "2026-12")).toMatchObject({ periodMonthId: "2027-01", payoutDate: "2027-02-09" });
+  });
+
+  it("ignores a malformed month", () => {
+    expect(nextUnpaidPayout(at("2026-12-04"), "bad")).toMatchObject({ periodMonthId: "2026-11" });
   });
 });

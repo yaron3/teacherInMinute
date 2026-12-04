@@ -18,7 +18,9 @@ import { logger } from "firebase-functions";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 
-import { assertAdmin } from "./admin";
+import { assertAdmin, pushTokensOf } from "./admin";
+import { sendAdminPush } from "./fcm";
+import { INBOX_COLLECTION, payoutInboxId, payoutSentMessage } from "./inboxMessages";
 import { DEMO_USER_FIELD, readDemoUserUids } from "./demoUsers";
 import { DEFAULT_CURRENCY } from "./pricing";
 import { PayoutMethod, payoutMethodSummary } from "./payoutMethod";
@@ -381,8 +383,75 @@ export const adminRecordTeacherPayout = onCall(async (req) => {
     `[payouts] recorded ${ref.id} amounts=${JSON.stringify(amounts)} computed=${JSON.stringify(record.computedAmounts)} ` +
       `via=${paidVia} by=${recordedBy}`
   );
-  return { payout: serialize({ ...record, id: ref.id, recordedAt: Date.now() }) };
+
+  // Tell the teacher, unless the admin is only recording an old payment.
+  const notified = data.notifyTeacher === false
+    ? null
+    : await notifyTeacherOfPayout({
+        teacherUid,
+        payoutId: ref.id,
+        userDoc,
+        amounts,
+        months: record.months,
+        throughMonth: period.throughMonth,
+        paidDate: paid.paidDate,
+        // Named only when the money went to the account on file.
+        method: method && method.type === paidVia ? method : null,
+      });
+
+  return { payout: serialize({ ...record, id: ref.id, recordedAt: Date.now() }), notified };
 });
+
+/**
+ * Leaves the teacher a message in the app's bell (users/{uid}/incomingMessages,
+ * in English and Hebrew) and pushes the same news to their devices, in the
+ * language their app runs in. The payout is already recorded, so neither step
+ * can undo it: each failure is logged and reported back instead.
+ *
+ * Sent whatever the teacher's announcements setting, the way a bank tells you
+ * about a deposit: it is about their own money, not an announcement.
+ */
+async function notifyTeacherOfPayout(params: {
+  teacherUid: string;
+  payoutId: string;
+  userDoc: Record<string, unknown>;
+  amounts: Amounts;
+  months: string[];
+  throughMonth: string;
+  paidDate: string;
+  method: PayoutMethod | null;
+}): Promise<{ inbox: boolean; devices: number; devicesSent: number }> {
+  const { teacherUid, payoutId, userDoc } = params;
+  const message = payoutSentMessage(params);
+
+  let inbox = false;
+  try {
+    await firestore
+      .collection("users")
+      .doc(teacherUid)
+      .collection(INBOX_COLLECTION)
+      .doc(payoutInboxId(payoutId))
+      .set({ ...message.inbox, kind: "payoutSent", payoutId, createdAt: Timestamp.now() });
+    inbox = true;
+  } catch (err) {
+    logger.error(`[payouts] inbox message for ${payoutId} failed`, err);
+  }
+
+  let devices = 0;
+  let devicesSent = 0;
+  try {
+    const tokens = await pushTokensOf(teacherUid);
+    devices = tokens.length;
+    const push = message.push[teacherLanguage(userDoc)];
+    const result = await sendAdminPush({ tokens, title: push.title, body: push.body, data: { kind: "payout_sent", payoutId } });
+    devicesSent = result.sent;
+  } catch (err) {
+    logger.error(`[payouts] push for ${payoutId} failed`, err);
+  }
+
+  logger.info(`[payouts] teacher notified payout=${payoutId} inbox=${inbox} push=${devicesSent}/${devices}`);
+  return { inbox, devices, devicesSent };
+}
 
 // ─── adminTeacherPayoutLessons ───────────────────────────────────────────────
 
@@ -595,6 +664,19 @@ export const adminDeleteTeacherPayout = onCall(async (req) => {
     tx.delete(ref);
     return snap.data();
   });
+
+  // The teacher's "payment sent" message would now be wrong; a push already
+  // delivered cannot be taken back.
+  const teacherUid = text(removed?.teacherUid);
+  if (teacherUid) {
+    await firestore
+      .collection("users")
+      .doc(teacherUid)
+      .collection(INBOX_COLLECTION)
+      .doc(payoutInboxId(payoutId))
+      .delete()
+      .catch((err) => logger.error(`[payouts] removing the inbox message for ${payoutId} failed`, err));
+  }
 
   // The log has no other copy, so the removed record goes to the logs whole.
   logger.warn(`[payouts] deleted ${payoutId} by=${req.auth?.token?.email}`, serialize(removed));

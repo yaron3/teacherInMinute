@@ -2147,7 +2147,7 @@ function pushData(value: unknown): Record<string, string> {
 /** Every push token a user's devices registered: the latest one at
  *  `users/{uid}/fcmToken`, and one per device under `devices/` — a user signed
  *  in on a phone and a tablet has two. */
-async function pushTokensOf(uid: string): Promise<string[]> {
+export async function pushTokensOf(uid: string): Promise<string[]> {
   const [latest, devices] = await Promise.all([
     db.ref(`users/${uid}/fcmToken`).get(),
     db.ref(`users/${uid}/devices`).get(),

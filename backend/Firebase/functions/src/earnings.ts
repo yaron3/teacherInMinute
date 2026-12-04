@@ -6,7 +6,7 @@ import { Timestamp } from "firebase-admin/firestore";
 
 import { QuestionDoc } from "./types";
 import { DEFAULT_CURRENCY } from "./pricing";
-import { monthKey, nextPayoutFor } from "./payoutSchedule";
+import { monthKey, nextUnpaidPayout } from "./payoutSchedule";
 import {
   PayoutMethod,
   PayoutMethodValidationError,
@@ -330,9 +330,6 @@ export const teacherEarningsSummary = onCall(async (req) => {
   const { months, totalEarningsCents, currency, byMonth, lessons, firstLessonAt } =
     summarizeCompletedQuestions(questions, now);
 
-  const { periodMonthId, payoutDate } = nextPayoutFor(now);
-  const pendingAmountCents = byMonth.get(periodMonthId)?.earningsCents ?? 0;
-
   // Where the money goes — the app shows it so the teacher can confirm it, and
   // offers an edit form backed by updateTeacherPayoutMethod below. Alongside,
   // the payouts an admin recorded (adminRecordTeacherPayout), so the teacher
@@ -345,6 +342,11 @@ export const teacherEarningsSummary = onCall(async (req) => {
     payoutSnap.docs.map((doc) => ({ ...doc.data(), id: doc.id }))
   );
   const paidDateOf = (monthId: string) => payoutForMonth(monthId, payouts)?.paidDate ?? "";
+
+  // The next payout not yet made: once a month is paid it moves on to the
+  // next. `payouts` is newest first, so its head is the last month paid.
+  const { periodMonthId, payoutDate } = nextUnpaidPayout(now, payouts[0]?.throughMonth);
+  const pendingAmountCents = byMonth.get(periodMonthId)?.earningsCents ?? 0;
   const user = userSnap.data() ?? {};
   const payoutMethod = (user.payoutMethod ?? null) as PayoutMethod | null;
 
@@ -365,8 +367,6 @@ export const teacherEarningsSummary = onCall(async (req) => {
       amountCents: pendingAmountCents,
       payoutDate,
       periodMonthId,
-      // Set once that month has been paid, so the card says so.
-      paidDate: paidDateOf(periodMonthId),
     },
     // Newest first.
     payouts,
