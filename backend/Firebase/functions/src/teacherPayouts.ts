@@ -199,17 +199,22 @@ export const adminTeacherPayoutScan = onCall({ timeoutSeconds: 300 }, async (req
     periodEndMs: period.periodEndMs,
   });
 
-  // The latest reminder per teacher, so the console can say one was sent.
+  // Reminders sent per teacher (the latest and how many), so the console can
+  // say one was sent. Failed attempts are in the log but not counted here.
   const noticeSnap = await firestore
     .collection(PAYOUT_NOTICES_COLLECTION)
     .orderBy("sentAt", "desc")
-    .limit(500)
+    .limit(1000)
     .get();
   const lastNotice = new Map<string, number>();
+  const noticeCount = new Map<string, number>();
   for (const doc of noticeSnap.docs) {
+    if (doc.get("status") === "failed") continue;
     const uid = text(doc.get("teacherUid"));
     const sentAt = anyDateToMs(doc.get("sentAt"));
-    if (uid && sentAt !== null && !lastNotice.has(uid)) lastNotice.set(uid, sentAt);
+    if (!uid || sentAt === null) continue;
+    if (!lastNotice.has(uid)) lastNotice.set(uid, sentAt);
+    noticeCount.set(uid, (noticeCount.get(uid) ?? 0) + 1);
   }
 
   const totals: Amounts = {};
@@ -234,6 +239,7 @@ export const adminTeacherPayoutScan = onCall({ timeoutSeconds: 300 }, async (req
       payoutMethod: method ? serialize(method) : null,
       payoutMethodSummary: method ? payoutMethodSummary(method) : "",
       lastNoticeAt: lastNotice.get(row.teacherUid) ?? null,
+      noticeCount: noticeCount.get(row.teacherUid) ?? 0,
     };
   });
 
@@ -595,13 +601,64 @@ export const adminDeleteTeacherPayout = onCall(async (req) => {
   return { deleted: payoutId };
 });
 
+// ─── adminListPayoutNotices ──────────────────────────────────────────────────
+
+/** The reminder-email log: every reminder sent (or attempted), newest first,
+ *  for one teacher or for everyone. */
+export const adminListPayoutNotices = onCall(async (req) => {
+  assertAdmin(req);
+  const { teacherUid, limit } = (req.data ?? {}) as { teacherUid?: unknown; limit?: unknown };
+  const size = Math.min(Math.max(Number(limit) || 200, 1), 500);
+
+  const uid = text(teacherUid);
+  // One teacher's reminders are few, so they are sorted here rather than
+  // needing a composite index on (teacherUid, sentAt).
+  const snap = uid
+    ? await firestore.collection(PAYOUT_NOTICES_COLLECTION).where("teacherUid", "==", uid).get()
+    : await firestore.collection(PAYOUT_NOTICES_COLLECTION).orderBy("sentAt", "desc").limit(size).get();
+
+  const rows = snap.docs
+    .map((d) => {
+      const n = d.data();
+      return {
+        id: d.id,
+        teacherUid: text(n.teacherUid),
+        teacherName: text(n.teacherName),
+        to: text(n.to),
+        from: text(n.from),
+        subject: text(n.subject),
+        text: text(n.text),
+        amounts: (n.amounts && typeof n.amounts === "object" ? n.amounts : {}) as Amounts,
+        sentAt: anyDateToMs(n.sentAt),
+        sentBy: text(n.sentBy) || null,
+        // Reminders logged before attempts were recorded were all sent.
+        status: n.status === "failed" ? "failed" : "sent",
+        error: text(n.error) || null,
+      };
+    })
+    .sort((a, b) => (b.sentAt ?? 0) - (a.sentAt ?? 0))
+    .slice(0, size);
+
+  // Older entries carry no name; look those teachers up.
+  const missing = [...new Set(rows.filter((r) => !r.teacherName && r.teacherUid).map((r) => r.teacherUid))];
+  if (missing.length) {
+    const [docs, auths] = await Promise.all([userDocs(missing), authUsers(missing)]);
+    for (const r of rows) {
+      if (!r.teacherName && r.teacherUid) r.teacherName = teacherName(docs.get(r.teacherUid), auths.get(r.teacherUid));
+    }
+  }
+
+  return { notices: rows };
+});
+
 // ─── adminSendPayoutMethodReminder ───────────────────────────────────────────
 
 /**
  * Emails a teacher, from the payments address, that money is waiting but there
  * is no account to send it to. The admin writes (or edits) the message in the
- * console; the recipient is always the teacher's own sign-in address, never
- * one the console supplies.
+ * console; the recipient is the teacher's contact email (else their sign-in
+ * address), never one the console supplies. Each attempt is logged in
+ * teacherPayoutNotices.
  */
 export const adminSendPayoutMethodReminder = onCall(async (req) => {
   assertAdmin(req);
@@ -631,32 +688,40 @@ export const adminSendPayoutMethodReminder = onCall(async (req) => {
   const to = contactEmailFor(userSnap.data(), auth?.email);
   if (!to.includes("@")) throw new HttpsError("failed-precondition", "This teacher has no email address");
 
-  let messageId: string | false;
-  try {
-    messageId = await sendMail({ to, subject, text: body, replyTo: smtp.from }, smtp);
-  } catch (err) {
-    logger.error(`[payouts] reminder to ${teacherUid} failed`, err);
-    throw new HttpsError("internal", `Sending failed: ${(err as Error).message}`);
-  }
-  if (!messageId) throw new HttpsError("failed-precondition", "Payments email is not configured");
-
   const amounts = data.amounts && typeof data.amounts === "object" ? (data.amounts as Amounts) : {};
+  // Every attempt goes in the reminder log — what was written, to whom, by
+  // which admin — and a failed one says so, so the log shows what really went out.
   const notice = {
     teacherUid,
+    teacherName: teacherName(userSnap.data(), auth),
     to,
     from: smtp.from,
     subject,
     text: body,
     // What the console said was owed when it was sent, in minor units.
     amounts: Object.fromEntries(
-      Object.entries(amounts).filter(([c, v]) => /^[A-Z]{3}$/.test(c) && Number.isFinite(Number(v)))
+      Object.entries(amounts)
+        .filter(([c, v]) => /^[A-Z]{3}$/.test(c) && Number.isFinite(Number(v)))
+        .map(([c, v]) => [c, Math.round(Number(v))])
     ),
     sentAt: Timestamp.now(),
     sentBy: req.auth?.token?.email ?? req.auth?.uid ?? null,
-    messageId,
   };
-  await firestore.collection(PAYOUT_NOTICES_COLLECTION).add(notice);
+  const log = firestore.collection(PAYOUT_NOTICES_COLLECTION);
 
-  logger.info(`[payouts] payout-method reminder sent teacher=${teacherUid} by=${notice.sentBy}`);
-  return { sentAt: notice.sentAt.toMillis(), to };
+  let messageId: string | false;
+  try {
+    messageId = await sendMail({ to, subject, text: body, replyTo: smtp.from }, smtp);
+  } catch (err) {
+    logger.error(`[payouts] reminder to ${teacherUid} failed`, err);
+    const error = (err as Error).message || String(err);
+    await log.add({ ...notice, status: "failed", error }).catch((e) => logger.error("[payouts] notice log failed", e));
+    throw new HttpsError("internal", `Sending failed: ${error}`);
+  }
+  if (!messageId) throw new HttpsError("failed-precondition", "Payments email is not configured");
+
+  const ref = await log.add({ ...notice, status: "sent", messageId });
+
+  logger.info(`[payouts] payout-method reminder sent teacher=${teacherUid} by=${notice.sentBy} notice=${ref.id}`);
+  return { sentAt: notice.sentAt.toMillis(), to, noticeId: ref.id };
 });

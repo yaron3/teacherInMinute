@@ -1472,6 +1472,7 @@ async function openPayouts(responses: Record<string, Responder | object> = {}) {
       }),
     ]),
     adminListTeacherPayouts: { payouts: [] },
+    adminListPayoutNotices: { notices: [] },
     ...responses,
   });
   await page.signIn();
@@ -1547,7 +1548,9 @@ describe("Teacher Payouts", () => {
     expect(sent.data.subject).toContain("Teacher in a Minute");
     // The recipient is the server's to choose, never the console's.
     expect(sent.data.to).toBeUndefined();
-    expect(p.$("#payouts-table tr").textContent).toContain("Reminder sent");
+    expect(p.$("#payouts-table tr").textContent).toContain("1 reminder · last");
+    // The log is reloaded so the new email shows in it.
+    expect(p.callsTo("adminListPayoutNotices").filter((c) => !c.data.teacherUid)).toHaveLength(2);
   });
 
   it("lists the log, offering removal only for a teacher's latest record", async () => {
@@ -1897,5 +1900,75 @@ describe("Contact email", () => {
     expect(row).toContain("✉ pay@example.com");
     p.button("#payouts-table tr:nth-child(1)", "✉ Email").click();
     expect(p.$("#payout-email-to").textContent).toContain("pay@example.com (contact email)");
+  });
+});
+
+describe("Teacher Payouts — reminder email log", () => {
+  const notice = (id: string, overrides: any = {}) => ({
+    id, teacherUid: "t-1", teacherName: "Dana Levi", to: "dana@example.com", from: "Payments <payments@moreh-lerega.co.il>",
+    subject: "יש לך תשלום שממתין", text: "שלום דנה,\nיש לך ₪842.50", amounts: { ILS: 84250 },
+    sentAt: Date.UTC(2026, 11, 2, 9), sentBy: "admin@example.com", status: "sent", error: null, ...overrides,
+  });
+
+  it("lists every reminder sent and opens the full message", async () => {
+    const p = await openPayouts({
+      adminListPayoutNotices: { notices: [notice("n2"), notice("n1", { status: "failed", error: "SMTP 535", sentBy: "b@example.com" })] },
+    });
+    expect(p.callsTo("adminListPayoutNotices")[0].data).toEqual({ limit: 200 });
+    const rows = p.$$("#payout-notices-table tr");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain("Dana Levi");
+    expect(rows[0].textContent).toContain("dana@example.com");
+    expect(rows[0].textContent).toContain("₪842.50");
+    expect(rows[0].textContent).toContain("admin@example.com");
+    expect(rows[1].textContent).toContain("failed");
+
+    rows[0].click();
+    expect(p.$("#payout-notice-modal").classList.contains("open")).toBe(true);
+    const body = p.$("#payout-notice-body").textContent!;
+    expect(body).toContain("payments@moreh-lerega.co.il");
+    expect(body).toContain("יש לך תשלום שממתין");
+    expect(body).toContain("שלום דנה,\nיש לך ₪842.50");
+
+    rows[1].click();
+    expect(p.$("#payout-notice-body").textContent).toContain("SMTP 535");
+  });
+
+  it("says so when none were sent", async () => {
+    const p = await openPayouts();
+    expect(p.$("#payout-notices-table").textContent).toContain("No reminder emails sent yet");
+  });
+
+  it("shows the teacher's earlier reminders in the Email dialog", async () => {
+    const p = await openPayouts({
+      adminListPayoutNotices: (data: any) => ({ notices: data.teacherUid ? [notice("n1")] : [] }),
+    });
+    p.button("#payouts-table tr:nth-child(1)", "✉ Email").click();
+    await p.settle();
+    expect(p.callsTo("adminListPayoutNotices").at(-1)!.data).toEqual({ teacherUid: "t-1", limit: 50 });
+    const history = p.$("#payout-email-history");
+    expect(history.textContent).toContain("Previously sent to this teacher");
+    expect(history.textContent).toContain("dana@example.com");
+    (history.querySelector("tr") as HTMLElement).click();
+    expect(p.$("#payout-notice-modal").classList.contains("open")).toBe(true);
+  });
+
+  it("counts reminders on the row", async () => {
+    const p = await openPayouts({
+      adminTeacherPayoutScan: payoutScanResult([owedTeacher({ lastNoticeAt: Date.now() - 3 * 86400000, noticeCount: 3 })]),
+    });
+    expect(p.$("#payouts-table tr").textContent).toContain("3 reminders · last");
+  });
+
+  it("reloads the log after a failed send, which is logged too", async () => {
+    const p = await openPayouts({
+      adminSendPayoutMethodReminder: () => { throw new Error("Sending failed: SMTP 535"); },
+    });
+    p.button("#payouts-table tr:nth-child(1)", "✉ Email").click();
+    await p.settle();
+    p.button("#payout-email-modal", "✉ Send").click();
+    await p.settle();
+    expect(p.callsTo("adminListPayoutNotices").filter((c) => !c.data.teacherUid)).toHaveLength(2);
+    expect(p.$("#payout-email-modal").classList.contains("open")).toBe(true);
   });
 });

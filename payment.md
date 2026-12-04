@@ -216,8 +216,14 @@ paid, through the end of a chosen month (default: last month):
   months, with a ✓ Paid button per row; and, apart, the money waiting for
   teachers to add an account. Copy it as text or download it as CSV.
 - A teacher with no bank / PayPal / Bit account can be emailed (Hebrew or
-  English template, editable) from `payments@moreh-lerega.co.il`. Sends are
-  logged in `teacherPayoutNotices`.
+  English template, editable) from `payments@moreh-lerega.co.il`. Every
+  attempt is logged in `teacherPayoutNotices`: teacher, to, from, subject,
+  the full message, the amount owed then, when, by which admin, and
+  `status` `sent` (with the SMTP `messageId`) or `failed` (with the error).
+  The page's **Reminder emails** table lists them and opens any message as
+  sent; the Email dialog shows what that teacher was already sent; the row
+  says how many reminders went out and when the last one did
+  (`adminListPayoutNotices`).
 
 Before it works on a project:
 
@@ -231,7 +237,7 @@ Before it works on a project:
 - [ ] Deploy the functions, staging first:
 
   ```bash
-  npx firebase deploy --only functions:adminTeacherPayoutScan,functions:adminRecordTeacherPayout,functions:adminListTeacherPayouts,functions:adminTeacherPayoutLessons,functions:adminSetLessonDisapproval,functions:adminDeleteTeacherPayout,functions:adminSendPayoutMethodReminder -P staging
+  npx firebase deploy --only functions:adminTeacherPayoutScan,functions:adminRecordTeacherPayout,functions:adminListTeacherPayouts,functions:adminTeacherPayoutLessons,functions:adminSetLessonDisapproval,functions:adminDeleteTeacherPayout,functions:adminSendPayoutMethodReminder,functions:adminListPayoutNotices -P staging
   ```
 
 - [ ] Signing in to the staging project needs the admin account to exist there
