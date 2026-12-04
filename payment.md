@@ -174,7 +174,50 @@ Chosen route: Google Pay API for the web with **Braintree** as the gateway
 - [ ] Revoke the LiveKit development key in `functions/.env.local` (unrelated
       to payments, still pending from earlier).
 
+## 8. Teacher payouts (admin console)
+
+The admin console (`backend/Firebase/admin.html`) asks on its sign-in card
+which Firebase project to connect to — **Staging** or **Production** — and
+shows the choice on every screen (sidebar badge, page title, coloured stripe).
+`?env=staging` or `?env=production` in the URL presets it.
+
+Its **🏦 Teacher Payouts** page scans what each teacher earned and was not
+paid, through the end of a chosen month (default: last month):
+
+- The log of payouts is the `teacherPayouts` collection, one document per
+  payout (`{uid}_{yyyy-MM}`, the last month it covers). For each teacher the
+  scan starts at the end of their latest record; with none, at account
+  creation. So on 4 December a teacher last paid through August is owed
+  September, October and November.
+- Earnings are `teacherEarnings` on completed `questions`, bucketed by UTC
+  month — the same figures as the teacher's earnings screen. Demo accounts are
+  left out unless "Include demo accounts" is ticked.
+- **Mark paid** records the date paid, the amount per currency (prefilled with
+  what is owed; a different amount asks first and is logged beside the owed
+  amount), the channel, a reference and a note. Only a teacher's latest record
+  can be removed, to correct a mistake.
+- A teacher with no bank / PayPal / Bit account can be emailed (Hebrew or
+  English template, editable) from `payments@moreh-lerega.co.il`. Sends are
+  logged in `teacherPayoutNotices`.
+
+Before it works on a project:
+
+- [ ] Set the payments mailbox in the git-ignored `functions/.env` (or the
+      project's own env file): `PAYMENTS_SMTP_HOST`, `PAYMENTS_SMTP_PORT`
+      (default 587), `PAYMENTS_SMTP_USER`, `PAYMENTS_SMTP_PASS`, and optionally
+      `PAYMENTS_SMTP_FROM` (default `Payments <payments@moreh-lerega.co.il>`).
+- [ ] Deploy the functions, staging first:
+
+  ```bash
+  npx firebase deploy --only functions:adminTeacherPayoutScan,functions:adminRecordTeacherPayout,functions:adminListTeacherPayouts,functions:adminDeleteTeacherPayout,functions:adminSendPayoutMethodReminder -P staging
+  ```
+
+- [ ] Signing in to the staging project needs the admin account to exist there
+      (Google sign-in) with the `admin` claim or the allowlisted address.
+
 ## Reference
+- Teacher payouts: `functions/src/teacherPayoutScan.ts` (scan rules, pure),
+  `functions/src/teacherPayouts.ts` (admin callables).
 
 - Backend: `backend/Firebase/functions/src/payments.ts` (checkouts, PayPal
   capture, wallet routing, Tranzila page), `tranzila.ts`, `paypal.ts`,

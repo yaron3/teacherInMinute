@@ -243,6 +243,36 @@
   .doc-grid { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
   .doc-img { width: 110px; height: 110px; border-radius: 8px; object-fit: cover; border: 1px solid var(--border); cursor: pointer; transition: transform .15s; }
   .doc-img:hover { transform: scale(1.05); }
+
+  /* ── Firebase project picker ── */
+  .env-label { font-size: .72rem; color: var(--muted2); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 8px; text-align: left; }
+  .env-picker { display: flex; gap: 10px; margin-bottom: 18px; }
+  .env-option {
+    flex: 1; padding: 12px 10px; border-radius: 10px; border: 2px solid var(--border);
+    background: var(--card); color: var(--muted2); text-align: center; font-weight: 700;
+  }
+  .env-option small { display: block; font-weight: 400; font-size: .68rem; margin-top: 4px; color: var(--muted); font-family: monospace; }
+  .env-option.selected.staging { border-color: var(--orange); color: var(--orange); background: rgba(249,115,22,.08); }
+  .env-option.selected.production { border-color: var(--red); color: var(--red); background: rgba(239,68,68,.08); }
+  .env-hint { color: var(--muted2); font-size: .8rem; margin-bottom: 14px; }
+  .env-badge {
+    margin-top: 10px; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+    border-radius: 20px; font-size: .68rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+    cursor: pointer; border: 1px solid transparent;
+  }
+  .env-badge.staging { background: rgba(249,115,22,.15); color: var(--orange); border-color: rgba(249,115,22,.4); }
+  .env-badge.production { background: rgba(239,68,68,.15); color: var(--red); border-color: rgba(239,68,68,.4); }
+  .env-badge:hover { filter: brightness(1.2); }
+  /* A stripe across the top of every page, so the project is never in doubt. */
+  body.env-staging #app { border-top: 3px solid var(--orange); }
+  body.env-production #app { border-top: 3px solid var(--red); }
+
+  /* ── Teacher payouts ── */
+  .month-chip { display: inline-block; padding: 2px 8px; margin: 2px 4px 2px 0; border-radius: 6px; background: var(--card); border: 1px solid var(--border); font-size: .7rem; white-space: nowrap; }
+  .payout-account { font-size: .75rem; line-height: 1.45; }
+  .payout-account .td-mono { font-size: .72rem; }
+  .notice-banner { padding: 12px 16px; border-radius: 10px; margin-bottom: 16px; font-size: .8rem; border: 1px solid rgba(245,158,11,.4); background: rgba(245,158,11,.08); color: var(--yellow); }
+  .amount-diff { color: var(--yellow); font-size: .7rem; }
 </style>
 </head>
 <body>
@@ -253,6 +283,12 @@
     <div style="font-size:2rem;margin-bottom:10px">🎓</div>
     <h1>Admin Dashboard</h1>
     <p>TeacherMinute — sign in with your admin account</p>
+    <div class="env-label">Firebase project</div>
+    <div class="env-picker">
+      <button type="button" class="env-option staging" data-env="staging" onclick="chooseEnv('staging')">🧪 Staging<small>teacher-in-a-moment-staging</small></button>
+      <button type="button" class="env-option production" data-env="production" onclick="chooseEnv('production')">🚀 Production<small>teacher-in-a-moment</small></button>
+    </div>
+    <div class="env-hint" id="env-hint">Choose which Firebase project to connect to.</div>
     <!-- Google sign-in needs an http(s) origin on Auth's authorized domains, so
          a page opened straight from disk says how to serve it instead. -->
     <div id="file-notice" style="display:none;text-align:left">
@@ -263,7 +299,7 @@
       <div style="color:var(--muted2);font-size:.8rem;margin-bottom:4px">Then open:</div>
       <a id="file-notice-link" href="http://localhost:8080/admin.html" style="font-family:monospace;font-size:.85rem">http://localhost:8080/admin.html</a>
     </div>
-    <button id="google-login" onclick="doGoogleLogin()" style="width:100%;display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;color:#1f1f1f;border:1px solid #dadce0;border-radius:8px;padding:10px 18px;font-size:.9rem;font-weight:600;cursor:pointer">
+    <button id="google-login" onclick="doGoogleLogin()" style="width:100%;display:none;align-items:center;justify-content:center;gap:10px;background:#fff;color:#1f1f1f;border:1px solid #dadce0;border-radius:8px;padding:10px 18px;font-size:.9rem;font-weight:600;cursor:pointer">
       <svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.18 1.48-4.97 2.31-8.16 2.31-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/><path fill="none" d="M0 0h48v48H0z"/></svg>
       Sign in with Google
     </button>
@@ -277,6 +313,7 @@
     <div class="sidebar-logo">
       <span>⚡ TeacherMinute</span>
       <small>Admin Console</small>
+      <div id="env-badge" class="env-badge" onclick="switchEnv()" title="Switch Firebase project"></div>
     </div>
     <div class="nav-section">Monitor</div>
     <div class="nav-item active" onclick="showPage('overview')">📊 Overview</div>
@@ -287,6 +324,7 @@
     <div class="nav-item" onclick="showPage('lessons')">📚 Lessons</div>
     <div class="nav-item" onclick="showPage('coupons')">🎟 Coupons</div>
     <div class="nav-item" onclick="showPage('payments')">💳 Payments</div>
+    <div class="nav-item" onclick="showPage('payouts')">🏦 Teacher Payouts</div>
     <div class="nav-item" onclick="showPage('pricing')">🏷 Pricing</div>
     <div class="nav-item" onclick="showPage('support')">📩 Support</div>
     <div class="nav-item" onclick="showPage('pilot')">🤖 Android Pilot</div>
@@ -513,6 +551,46 @@
         <table>
           <thead><tr><th>Checkout ID</th><th>User UID</th><th>Package</th><th>Amount</th><th>Minutes</th><th>Method</th><th>Status</th><th>Created</th><th>Completed</th></tr></thead>
           <tbody id="payments-table"><tr class="empty-row"><td colspan="9">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ── Teacher Payouts ── -->
+    <div id="page-payouts" class="page">
+      <div class="page-title">Teacher Payouts</div>
+      <div class="page-sub">
+        What each teacher earned and has not been paid, through the end of the chosen month.
+        For every teacher the scan starts where their last recorded payout ended — or, if they
+        were never paid, at the account's creation — so months missed earlier are included.
+        Months are calendar months in UTC, the same ones the teacher's earnings screen shows.
+      </div>
+      <div class="toolbar" style="flex-wrap:wrap">
+        <label style="margin:0;display:flex;align-items:center;gap:8px;white-space:nowrap">Pay through
+          <input id="payout-month" type="month" style="width:auto">
+        </label>
+        <label style="margin:0;display:flex;align-items:center;gap:6px;white-space:nowrap">
+          <input id="payout-include-demo" type="checkbox" style="width:auto"> Include demo accounts
+        </label>
+        <button class="btn-primary btn-sm" onclick="scanPayouts()">🔍 Scan</button>
+        <span id="payout-scanned" style="color:var(--muted);font-size:.75rem"></span>
+      </div>
+      <div id="payout-notice"></div>
+      <div id="payout-stats" class="stat-grid" style="display:none"></div>
+      <div class="table-wrap section-gap">
+        <div class="table-header"><h3 id="payout-table-title">Unpaid earnings</h3></div>
+        <table>
+          <thead><tr><th>Teacher</th><th>Unpaid since</th><th>Months</th><th>Lessons</th><th>Owed</th><th>Payout account</th><th data-nosort>Actions</th></tr></thead>
+          <tbody id="payouts-table"><tr class="empty-row"><td colspan="7">Choose a month and press Scan</td></tr></tbody>
+        </table>
+      </div>
+      <div class="table-wrap">
+        <div class="table-header">
+          <h3>Payout log</h3>
+          <button class="btn-ghost btn-sm" onclick="loadPayoutLog()">↻ Refresh</button>
+        </div>
+        <table>
+          <thead><tr><th>Paid on</th><th>Teacher</th><th>Period</th><th>Amount</th><th>Via</th><th>Reference / note</th><th>Recorded</th><th data-nosort></th></tr></thead>
+          <tbody id="payout-log-table"><tr class="empty-row"><td colspan="8">Loading…</td></tr></tbody>
         </table>
       </div>
     </div>
@@ -925,6 +1003,65 @@
   </div>
 </div>
 
+<!-- ── Mark Teacher Paid Modal ── -->
+<div class="modal-overlay" id="payout-modal">
+  <div class="modal" style="max-width:500px">
+    <div class="modal-head">
+      <h2>Mark as paid</h2>
+      <button class="btn-icon" onclick="closeModal('payout-modal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="payout-modal-summary" style="font-size:.85rem;margin-bottom:16px"></div>
+      <div class="form-group"><label>Date paid</label><input id="payout-date" type="date"></div>
+      <div id="payout-amount-fields"></div>
+      <div class="form-group">
+        <label>Paid via</label>
+        <select id="payout-via">
+          <option value="bank">Bank transfer</option>
+          <option value="paypal">PayPal</option>
+          <option value="bit">Bit</option>
+          <option value="other">Other</option>
+        </select>
+      </div>
+      <div class="form-group"><label>Reference (transfer / transaction ID — optional)</label><input id="payout-reference" maxlength="200"></div>
+      <div class="form-group"><label>Note (optional)</label><textarea id="payout-note" rows="2" maxlength="1000"></textarea></div>
+      <div style="font-size:.75rem;color:var(--muted2)">
+        Recording this closes the period: the next scan starts after <strong id="payout-modal-through"></strong>.
+        The log keeps the amount owed beside the amount you enter.
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn-ghost btn-sm" onclick="closeModal('payout-modal')">Cancel</button>
+      <button class="btn-primary btn-sm" onclick="confirmRecordPayout()">✓ Record payment</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Payout Account Reminder Modal ── -->
+<div class="modal-overlay" id="payout-email-modal">
+  <div class="modal" style="max-width:600px">
+    <div class="modal-head">
+      <h2>Email: no payout account</h2>
+      <button class="btn-icon" onclick="closeModal('payout-email-modal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div style="font-size:.8rem;color:var(--muted2);margin-bottom:14px">
+        From <strong>payments@moreh-lerega.co.il</strong> to <strong id="payout-email-to"></strong>
+      </div>
+      <div class="filter-tabs" id="payout-email-lang">
+        <div class="filter-tab" data-lang="he" onclick="setPayoutEmailLang('he')">עברית</div>
+        <div class="filter-tab" data-lang="en" onclick="setPayoutEmailLang('en')">English</div>
+      </div>
+      <div class="form-group"><label>Subject</label><input id="payout-email-subject" maxlength="200"></div>
+      <div class="form-group"><label>Message</label><textarea id="payout-email-text" rows="14" maxlength="10000"></textarea></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn-ghost btn-sm" onclick="closeModal('payout-email-modal')">Cancel</button>
+      <button class="btn-primary btn-sm" onclick="confirmPayoutEmail()">✉ Send</button>
+    </div>
+  </div>
+</div>
+
 <!-- ── Toast ── -->
 <div class="busy-bar" aria-hidden="true"></div>
 <div class="busy-pill" role="status" aria-live="polite"><span class="spinner"></span><span id="busy-label">Working…</span></div>
@@ -937,20 +1074,103 @@
 
 <script>
 // ── Firebase init ──────────────────────────────────────────────────────────────
-const firebaseConfig = {
-  apiKey: "AIzaSyCPZN55YDMuLc8R8vXfpJ0yPaoU7b30BWU",
-  authDomain: "teacher-in-a-moment.firebaseapp.com",
-  databaseURL: "https://teacher-in-a-moment-default-rtdb.firebaseio.com",
-  projectId: "teacher-in-a-moment",
-  storageBucket: "teacher-in-a-moment.firebasestorage.app",
-  messagingSenderId: "922632930084",
-  appId: "1:922632930084:web:b33a89cf2d985cd7fde9b1",
-  measurementId: "G-3DTL1NDEHQ",
+// The console works against either project. The choice is made on the sign-in
+// card, kept in localStorage, and can be preset with ?env=staging|production.
+// Changing it reloads the page: the Firebase SDK is initialized once per load,
+// and each project keeps its own signed-in session.
+const FIREBASE_ENVS = {
+  production: {
+    label: "Production",
+    config: {
+      apiKey: "AIzaSyCPZN55YDMuLc8R8vXfpJ0yPaoU7b30BWU",
+      authDomain: "teacher-in-a-moment.firebaseapp.com",
+      databaseURL: "https://teacher-in-a-moment-default-rtdb.firebaseio.com",
+      projectId: "teacher-in-a-moment",
+      storageBucket: "teacher-in-a-moment.firebasestorage.app",
+      messagingSenderId: "922632930084",
+      appId: "1:922632930084:web:b33a89cf2d985cd7fde9b1",
+      measurementId: "G-3DTL1NDEHQ",
+    },
+  },
+  // The staging Web app — the same config as web/.env.staging.
+  staging: {
+    label: "Staging",
+    config: {
+      apiKey: "AIzaSyDFQ1Jay7SPtM4JubWFd9XSjiHaa4VpMyc",
+      authDomain: "teacher-in-a-moment-staging.firebaseapp.com",
+      databaseURL: "https://teacher-in-a-moment-staging-default-rtdb.firebaseio.com",
+      projectId: "teacher-in-a-moment-staging",
+      storageBucket: "teacher-in-a-moment-staging.firebasestorage.app",
+      messagingSenderId: "315853704604",
+      appId: "1:315853704604:web:d9ed84abcaa22323f88c59",
+      measurementId: "G-M2K1QB5QER",
+    },
+  },
 };
-firebase.initializeApp(firebaseConfig);
-const auth = firebase.auth();
-const fns = firebase.functions();
-fns.region = "us-central1";
+const ENV_STORAGE_KEY = "timAdmin.firebaseEnv";
+
+// Storage throws on a page opened from disk (an opaque origin); the choice is
+// then simply not remembered.
+function storedEnv() {
+  try { return localStorage.getItem(ENV_STORAGE_KEY); } catch { return null; }
+}
+function storeEnv(env) {
+  try { localStorage.setItem(ENV_STORAGE_KEY, env); } catch { /* not remembered */ }
+}
+
+function readChosenEnv() {
+  const fromUrl = new URLSearchParams(location.search).get("env");
+  if (fromUrl && FIREBASE_ENVS[fromUrl]) {
+    storeEnv(fromUrl);
+    return fromUrl;
+  }
+  const saved = storedEnv();
+  return FIREBASE_ENVS[saved] ? saved : null;
+}
+
+const ENV = readChosenEnv();
+let auth = null;
+let fns = null;
+if (ENV) {
+  firebase.initializeApp(FIREBASE_ENVS[ENV].config);
+  auth = firebase.auth();
+  fns = firebase.functions();
+  fns.region = "us-central1";
+}
+
+/** Reloads the console connected to `env`. */
+function chooseEnv(env) {
+  if (!FIREBASE_ENVS[env] || env === ENV) return;
+  storeEnv(env);
+  // Drop any ?env= so it cannot override the choice just made.
+  location.href = location.pathname;
+}
+
+/** From inside the console: switch to the other project, after a check. */
+function switchEnv() {
+  const other = ENV === "production" ? "staging" : "production";
+  if (!confirm(`Switch the console to ${FIREBASE_ENVS[other].label} (${FIREBASE_ENVS[other].config.projectId})?`)) return;
+  chooseEnv(other);
+}
+
+function applyEnvUi() {
+  document.querySelectorAll(".env-option").forEach(b => b.classList.toggle("selected", b.dataset.env === ENV));
+  const badge = document.getElementById("env-badge");
+  const hint = document.getElementById("env-hint");
+  if (!ENV) {
+    badge.style.display = "none";
+    hint.textContent = "Choose which Firebase project to connect to.";
+    return;
+  }
+  const { label, config } = FIREBASE_ENVS[ENV];
+  document.body.classList.add(`env-${ENV}`);
+  document.title = `[${label}] TeacherMinute Admin`;
+  badge.className = `env-badge ${ENV}`;
+  badge.textContent = `● ${label}`;
+  badge.title = `Connected to ${config.projectId} — click to switch`;
+  hint.innerHTML = `Connecting to <strong>${esc(label)}</strong> (<span style="font-family:monospace">${esc(config.projectId)}</span>)`;
+  if (location.protocol !== "file:") document.getElementById("google-login").style.display = "flex";
+}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 // Every request the console makes goes through call(), so this is where the
@@ -982,6 +1202,9 @@ const BUSY_LABELS = {
   adminListUsers: "Loading users", adminGetUserDetail: "Loading user", adminDemoCleanupPreview: "Listing demo data",
   adminDemoCleanup: "Deleting", adminStaleLivePreview: "Looking for stale lessons", adminCloseStaleLive: "Closing",
   adminBulkDeleteUsers: "Deleting users", adminSendEmail: "Sending email", adminSendPush: "Sending push",
+  adminTeacherPayoutScan: "Scanning unpaid earnings", adminRecordTeacherPayout: "Recording payout",
+  adminListTeacherPayouts: "Loading payout log", adminDeleteTeacherPayout: "Removing payout",
+  adminSendPayoutMethodReminder: "Sending email",
 };
 
 function call(name, data = {}, { quiet = false } = {}) {
@@ -1114,7 +1337,8 @@ function openModal(id) { document.getElementById(id).classList.add("open"); }
 function closeModal(id) { document.getElementById(id).classList.remove("open"); }
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
-auth.onAuthStateChanged(user => {
+applyEnvUi();
+if (auth) auth.onAuthStateChanged(user => {
   if (user) {
     document.getElementById("login-screen").style.display = "none";
     document.getElementById("app").style.display = "flex";
@@ -1175,6 +1399,7 @@ function showPage(name) {
   else if (name === "lessons") loadLessons();
   else if (name === "coupons") loadCoupons();
   else if (name === "payments") loadPayments();
+  else if (name === "payouts") loadPayoutsPage();
   else if (name === "pricing") loadPricing();
   else if (name === "support") loadSupport();
   else if (name === "pilot") loadPilot();
@@ -2866,6 +3091,343 @@ function setPayFilter(f, el) {
   document.querySelectorAll("#page-payments .filter-tab").forEach(t => t.classList.remove("active"));
   el.classList.add("active");
   loadPayments();
+}
+
+// ── Teacher Payouts ───────────────────────────────────────────────────────────
+// Scans for earnings not yet paid (adminTeacherPayoutScan), records a payout
+// in the log (adminRecordTeacherPayout) and emails a teacher with no payout
+// account from payments@ (adminSendPayoutMethodReminder). The scan logic is in
+// functions/src/teacherPayoutScan.ts.
+let payoutScan = null;
+let payoutModalTeacher = null;
+let payoutEmailTeacher = null;
+
+/** Last month, UTC, "yyyy-MM": what is due on any day of this month. */
+function lastMonthId() {
+  const now = new Date();
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+function payoutMonthLabel(id, locale = "en-US", month = "short") {
+  const [y, m] = String(id || "").split("-").map(Number);
+  if (!y || !m) return id || "—";
+  return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString(locale, { month, year: "numeric", timeZone: "UTC" });
+}
+/** Money per currency, never added across currencies. */
+function amountsText(amounts, locale) {
+  const entries = Object.entries(amounts || {}).filter(([, c]) => c > 0);
+  if (!entries.length) return "—";
+  return entries.map(([cur, cents]) =>
+    new Intl.NumberFormat(locale, { style: "currency", currency: cur, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100)
+  ).join(" + ");
+}
+function sameAmounts(a, b) {
+  const keys = new Set([...Object.keys(a || {}), ...Object.keys(b || {})]);
+  return [...keys].every(k => (a?.[k] || 0) === (b?.[k] || 0));
+}
+const PAYOUT_TYPE_LABELS = { bank: "Bank", paypal: "PayPal", bit: "Bit", other: "Other" };
+
+function payoutAccountHtml(t) {
+  const m = t.payoutMethod;
+  if (!m) {
+    const reminded = t.lastNoticeAt
+      ? `<div style="color:var(--muted);font-size:.7rem;margin-top:4px" title="${esc(fmtFull(t.lastNoticeAt))}">✉ Reminder sent ${esc(ago(t.lastNoticeAt))}</div>`
+      : "";
+    return `${badge("No payout account", "red")}${reminded}`;
+  }
+  if (m.type === "bank") {
+    return `<div class="payout-account">${badge("🏦 Bank", "blue")}
+      <div style="margin-top:4px">${esc(m.bankName)} <span class="td-mono">(${esc(m.bankCode)})</span></div>
+      <div class="td-mono">Branch ${esc(m.branchNumber)} · Account ${esc(m.accountNumber)}</div>
+      <div>${esc(m.accountHolderName)}</div></div>`;
+  }
+  if (m.type === "paypal") {
+    return `<div class="payout-account">${badge("PayPal", "purple")} ${m.verified ? badge("✓ verified", "green") : badge("unverified", "yellow")}
+      <div class="td-mono" style="margin-top:4px">${esc(m.email)}</div></div>`;
+  }
+  if (m.type === "bit") {
+    return `<div class="payout-account">${badge("Bit", "orange")}<div class="td-mono" style="margin-top:4px">${esc(m.phone)}</div></div>`;
+  }
+  return badge(m.type || "unknown", "gray");
+}
+
+function unpaidSinceHtml(t) {
+  const date = `<div>${esc(fmtDate(t.fromMs))}</div>`;
+  if (t.fromSource === "lastPayout" && t.lastPayout) {
+    return `${date}<div style="color:var(--muted);font-size:.7rem">Paid through ${esc(payoutMonthLabel(t.lastPayout.throughMonth))}${t.lastPayout.paidAtMs ? ` on ${esc(fmtDate(t.lastPayout.paidAtMs))}` : ""}</div>`;
+  }
+  const why = t.fromSource === "accountCreated" ? "Never paid · account created" : "Never paid · first lesson";
+  return `${date}<div style="color:var(--yellow);font-size:.7rem">${why}</div>`;
+}
+
+function loadPayoutsPage() {
+  const input = document.getElementById("payout-month");
+  input.max = lastMonthId();
+  if (!input.value) input.value = lastMonthId();
+  loadPayoutLog();
+  if (!payoutScan) scanPayouts();
+}
+
+async function scanPayouts() {
+  const throughMonth = document.getElementById("payout-month").value || lastMonthId();
+  const includeDemo = document.getElementById("payout-include-demo").checked;
+  const tb = document.getElementById("payouts-table");
+  tb.innerHTML = `<tr class="empty-row"><td colspan="7">Scanning…</td></tr>`;
+  try {
+    payoutScan = await call("adminTeacherPayoutScan", { throughMonth, includeDemo });
+    renderPayoutScan();
+  } catch (e) {
+    payoutScan = null;
+    tb.innerHTML = `<tr class="empty-row"><td colspan="7" style="color:var(--red)">${esc(e.message)}</td></tr>`;
+  }
+}
+
+function renderPayoutScan() {
+  const scan = payoutScan;
+  if (!scan) return;
+  const teachers = scan.teachers;
+  const through = payoutMonthLabel(scan.throughMonth, "en-US", "long");
+  document.getElementById("payout-table-title").textContent = `Unpaid earnings through ${through}`;
+  document.getElementById("payout-scanned").textContent =
+    `Scanned ${scan.scannedLessons} completed lessons · ${fmt(scan.scannedAt)}`;
+
+  const notices = [];
+  if (!scan.smtpConfigured) notices.push("Payments email is not configured on this project (PAYMENTS_SMTP_HOST, PAYMENTS_SMTP_USER, PAYMENTS_SMTP_PASS) — reminders cannot be sent.");
+  if (scan.truncated) notices.push("The scan hit its lesson limit; totals may be incomplete.");
+  document.getElementById("payout-notice").innerHTML = notices.map(n => `<div class="notice-banner">⚠ ${esc(n)}</div>`).join("");
+
+  const totals = {};
+  teachers.forEach(t => Object.entries(t.amounts).forEach(([c, v]) => totals[c] = (totals[c] || 0) + v));
+  const noAccount = teachers.filter(t => !t.payoutMethod).length;
+  const stats = document.getElementById("payout-stats");
+  stats.style.display = "grid";
+  stats.innerHTML = `
+    <div class="stat-card stat-yellow"><div class="stat-label">Teachers owed</div><div class="stat-value">${teachers.length}</div><div class="stat-sub">through ${esc(through)}</div></div>
+    <div class="stat-card stat-blue"><div class="stat-label">Total owed</div><div class="stat-value" style="font-size:1.1rem">${esc(amountsText(totals))}</div></div>
+    <div class="stat-card ${noAccount ? "stat-red" : "stat-green"}"><div class="stat-label">No payout account</div><div class="stat-value">${noAccount}</div><div class="stat-sub">can be emailed a reminder</div></div>
+    <div class="stat-card stat-green"><div class="stat-label">Already paid</div><div class="stat-value">${scan.paidUpCount}</div><div class="stat-sub">teachers paid through ${esc(through)}</div></div>`;
+
+  const tb = document.getElementById("payouts-table");
+  if (!teachers.length) {
+    tb.innerHTML = `<tr class="empty-row"><td colspan="7">Nobody is owed anything through ${esc(through)} 🎉</td></tr>`;
+    return;
+  }
+  tb.innerHTML = teachers.map(t => {
+    const flags = [
+      t.isDemoUser ? badge("demo", "purple") : "",
+      t.accountDisabled ? badge("disabled", "red") : "",
+      t.accountDeleted ? badge("deleted", "red") : "",
+    ].join(" ");
+    const months = t.months.map(m =>
+      `<span class="month-chip" title="${m.lessonCount} lessons · ${m.minutes} min">${esc(payoutMonthLabel(m.monthId))}: ${esc(amountsText(m.amounts))}</span>`
+    ).join("");
+    const sortKey = Object.values(t.amounts).reduce((a, b) => a + b, 0);
+    const actions = [
+      `<button class="btn-primary btn-sm" onclick="openPayoutModal(${jsArg(t.teacherUid)})">✓ Mark paid</button>`,
+      !t.payoutMethod && t.email ? `<button class="btn-ghost btn-sm" onclick="openPayoutEmail(${jsArg(t.teacherUid)})">✉ Email</button>` : "",
+    ].join(" ");
+    return `<tr>
+      <td>${person(t.name || t.email, t.teacherUid)}<div class="td-mono">${esc(t.email || "no email")}</div>${flags}</td>
+      <td data-sort="${t.fromMs ?? ""}">${unpaidSinceHtml(t)}</td>
+      <td style="max-width:260px">${months}</td>
+      <td data-sort="${t.lessonCount}">${t.lessonCount}<div style="color:var(--muted);font-size:.7rem">${t.minutes} min</div></td>
+      <td data-sort="${sortKey}" style="font-weight:700;white-space:nowrap">${esc(amountsText(t.amounts))}</td>
+      <td>${payoutAccountHtml(t)}</td>
+      <td style="white-space:nowrap">${actions}</td>
+    </tr>`;
+  }).join("");
+}
+
+function findPayoutTeacher(uid) {
+  return payoutScan?.teachers.find(t => t.teacherUid === uid) || null;
+}
+
+function openPayoutModal(uid) {
+  const t = findPayoutTeacher(uid);
+  if (!t) return;
+  payoutModalTeacher = t;
+  const through = payoutMonthLabel(payoutScan.throughMonth, "en-US", "long");
+  document.getElementById("payout-modal-summary").innerHTML = `
+    <div style="font-weight:700;font-size:.95rem">${esc(t.name || t.email || t.teacherUid)}</div>
+    <div style="color:var(--muted2);margin-top:4px">${esc(fmtDate(t.fromMs))} → end of ${esc(through)} · ${t.lessonCount} lessons</div>
+    <div style="margin-top:6px">Owed: <strong>${esc(amountsText(t.amounts))}</strong></div>
+    <div style="margin-top:8px">${payoutAccountHtml(t)}</div>`;
+  document.getElementById("payout-modal-through").textContent = through;
+  document.getElementById("payout-date").value = new Date().toLocaleDateString("en-CA");
+  document.getElementById("payout-date").max = new Date().toLocaleDateString("en-CA");
+  document.getElementById("payout-amount-fields").innerHTML = Object.entries(t.amounts).map(([cur, cents]) => `
+    <div class="form-group"><label>Amount paid (${esc(cur)})</label>
+      <input class="payout-amount" data-currency="${esc(cur)}" type="number" min="0" step="0.01" value="${(cents / 100).toFixed(2)}"></div>`).join("");
+  document.getElementById("payout-via").value = t.payoutMethod?.type || "other";
+  document.getElementById("payout-reference").value = "";
+  document.getElementById("payout-note").value = "";
+  openModal("payout-modal");
+}
+
+async function confirmRecordPayout() {
+  const t = payoutModalTeacher;
+  if (!t || !payoutScan) return;
+  const amounts = {};
+  document.querySelectorAll("#payout-amount-fields .payout-amount").forEach(i => { amounts[i.dataset.currency] = i.value; });
+  const paidDate = document.getElementById("payout-date").value;
+  const entered = Object.fromEntries(Object.entries(amounts).map(([c, v]) => [c, Math.round(Number(v) * 100)]));
+  const text = amountsText(entered);
+  if (!sameAmounts(entered, t.amounts) &&
+      !confirm(`The amount entered (${text}) differs from what is owed (${amountsText(t.amounts)}). Record it anyway?`)) return;
+  try {
+    await call("adminRecordTeacherPayout", {
+      teacherUid: t.teacherUid,
+      throughMonth: payoutScan.throughMonth,
+      paidDate,
+      amounts,
+      paidVia: document.getElementById("payout-via").value,
+      reference: document.getElementById("payout-reference").value,
+      note: document.getElementById("payout-note").value,
+    });
+    closeModal("payout-modal");
+    showToast(`Recorded ${text} to ${t.name || t.email || "teacher"}`);
+    payoutScan.teachers = payoutScan.teachers.filter(x => x.teacherUid !== t.teacherUid);
+    payoutScan.paidUpCount += 1;
+    renderPayoutScan();
+    loadPayoutLog();
+  } catch (e) {
+    showToast(e.message, "error");
+  }
+}
+
+/** The reminder, in the teacher's language, naming the amount and months owed. */
+function payoutEmailTemplate(t, lang) {
+  const locale = lang === "he" ? "he-IL" : "en-US";
+  const amount = amountsText(t.amounts, locale);
+  const first = t.months[0]?.monthId;
+  const last = t.months[t.months.length - 1]?.monthId;
+  const period = first === last
+    ? payoutMonthLabel(first, locale, "long")
+    : `${payoutMonthLabel(first, locale, "long")} – ${payoutMonthLabel(last, locale, "long")}`;
+  const name = (t.name || "").split(" ")[0] || (lang === "he" ? "" : "there");
+  if (lang === "he") {
+    return {
+      subject: "מורה לרגע – יש לך תשלום שממתין לך",
+      text: [
+        `שלום${name ? " " + name : ""},`,
+        "",
+        `צברת ${amount} מהשיעורים שלך במורה לרגע עבור ${period}, והסכום ממתין לתשלום.`,
+        "עדיין אין לנו פרטי חשבון לתשלום, ולכן איננו יכולים להעביר לך אותו.",
+        "",
+        "כדי לקבל את התשלום, יש לפתוח את האפליקציה, לעבור אל הגדרות ← הגדרות תשלום למורה, ולהוסיף חשבון בנק, PayPal או Bit.",
+        "",
+        "מיד לאחר שהפרטים יישמרו נעביר את התשלום.",
+        "",
+        "לכל שאלה אפשר פשוט להשיב למייל הזה.",
+        "",
+        "תודה,",
+        "צוות מורה לרגע",
+        "payments@moreh-lerega.co.il",
+      ].join("\n"),
+    };
+  }
+  return {
+    subject: "Teacher in a Minute – you have a payment waiting",
+    text: [
+      `Hi ${name},`,
+      "",
+      `You have ${amount} in earnings from Teacher in a Minute for ${period} waiting to be paid.`,
+      "We don't have a payout account for you yet, so we can't send it.",
+      "",
+      "To receive your payment, open the app, go to Settings → Teacher Payout Settings, and add a bank account, PayPal or Bit.",
+      "",
+      "As soon as it is saved, we will send the payment.",
+      "",
+      "If you have any questions, just reply to this email.",
+      "",
+      "Thanks,",
+      "The Teacher in a Minute team",
+      "payments@moreh-lerega.co.il",
+    ].join("\n"),
+  };
+}
+
+function setPayoutEmailLang(lang) {
+  const t = payoutEmailTeacher;
+  if (!t) return;
+  document.querySelectorAll("#payout-email-lang .filter-tab").forEach(el => el.classList.toggle("active", el.dataset.lang === lang));
+  const { subject, text } = payoutEmailTemplate(t, lang);
+  const textEl = document.getElementById("payout-email-text");
+  document.getElementById("payout-email-subject").value = subject;
+  document.getElementById("payout-email-subject").dir = lang === "he" ? "rtl" : "ltr";
+  textEl.value = text;
+  textEl.dir = lang === "he" ? "rtl" : "ltr";
+}
+
+function openPayoutEmail(uid) {
+  const t = findPayoutTeacher(uid);
+  if (!t) return;
+  payoutEmailTeacher = t;
+  document.getElementById("payout-email-to").textContent = `${t.name ? t.name + " — " : ""}${t.email}`;
+  setPayoutEmailLang(t.language === "he" ? "he" : "en");
+  openModal("payout-email-modal");
+}
+
+async function confirmPayoutEmail() {
+  const t = payoutEmailTeacher;
+  if (!t) return;
+  try {
+    const r = await call("adminSendPayoutMethodReminder", {
+      teacherUid: t.teacherUid,
+      subject: document.getElementById("payout-email-subject").value,
+      text: document.getElementById("payout-email-text").value,
+      amounts: t.amounts,
+    });
+    closeModal("payout-email-modal");
+    showToast(`Email sent to ${r.to}`);
+    t.lastNoticeAt = r.sentAt;
+    renderPayoutScan();
+  } catch (e) {
+    showToast(e.message, "error");
+  }
+}
+
+async function loadPayoutLog() {
+  const tb = document.getElementById("payout-log-table");
+  try {
+    const { payouts } = await call("adminListTeacherPayouts", { limit: 200 });
+    if (!payouts.length) {
+      tb.innerHTML = `<tr class="empty-row"><td colspan="8">No payouts recorded yet</td></tr>`;
+      return;
+    }
+    tb.innerHTML = payouts.map(p => {
+      const months = (p.months || []).length
+        ? p.months.map(m => `<span class="month-chip">${esc(payoutMonthLabel(m))}</span>`).join("")
+        : `<span style="color:var(--muted)">through ${esc(payoutMonthLabel(p.throughMonth))}</span>`;
+      const diff = sameAmounts(p.amounts, p.computedAmounts) ? ""
+        : `<div class="amount-diff">owed ${esc(amountsText(p.computedAmounts))}</div>`;
+      const refNote = [p.reference ? `<div class="td-mono">${esc(p.reference)}</div>` : "", p.note ? `<div style="font-size:.75rem">${esc(p.note)}</div>` : ""].join("") || "—";
+      return `<tr>
+        <td data-sort="${p.paidAt ?? ""}">${esc(p.paidDate || fmtDate(p.paidAt))}</td>
+        <td>${person(p.teacherName || p.teacherEmail, p.teacherUid)}</td>
+        <td style="max-width:240px">${months}</td>
+        <td style="font-weight:700;white-space:nowrap">${esc(amountsText(p.amounts))}${diff}</td>
+        <td>${badge(PAYOUT_TYPE_LABELS[p.paidVia] || p.paidVia || "—", "blue")}<div class="td-mono" style="margin-top:3px">${esc(p.payoutMethodSummary || "")}</div></td>
+        <td>${refNote}</td>
+        <td data-sort="${p.recordedAt ?? ""}"><div style="font-size:.75rem">${esc(p.recordedBy || "—")}</div><div style="color:var(--muted);font-size:.7rem">${esc(fmt(p.recordedAt))}</div></td>
+        <td>${p.isLatest ? `<button class="btn-icon" title="Remove this record — its months become owed again" onclick="deletePayout(${jsArg(p.id)}, ${jsArg(p.teacherName || p.teacherEmail || p.teacherUid)})">🗑</button>` : ""}</td>
+      </tr>`;
+    }).join("");
+  } catch (e) {
+    tb.innerHTML = `<tr class="empty-row"><td colspan="8" style="color:var(--red)">${esc(e.message)}</td></tr>`;
+  }
+}
+
+async function deletePayout(id, who) {
+  if (!confirm(`Remove this payout record for ${who}?\n\nThe months it covered will show as owed again. Only do this to correct a mistake.`)) return;
+  try {
+    await call("adminDeleteTeacherPayout", { payoutId: id });
+    showToast("Payout record removed");
+    loadPayoutLog();
+    scanPayouts();
+  } catch (e) {
+    showToast(e.message, "error");
+  }
 }
 
 // ── Support ───────────────────────────────────────────────────────────────────

@@ -1,0 +1,236 @@
+import {
+  PayoutInputError,
+  PayoutLesson,
+  PayoutRecordLite,
+  anyDateToMs,
+  lessonFromQuestion,
+  parsePaidAmounts,
+  parsePaidDate,
+  parsePaidVia,
+  payoutPeriodEnd,
+  previousMonthId,
+  summarizeUnpaidEarnings,
+} from "../teacherPayoutScan";
+
+const DEC_4 = new Date("2026-12-04T10:00:00Z");
+const DEC_1_MS = Date.UTC(2026, 11, 1);
+const NOV_1_MS = Date.UTC(2026, 10, 1);
+const OCT_1_MS = Date.UTC(2026, 9, 1);
+
+function lesson(overrides: Partial<PayoutLesson> & { at: string }): PayoutLesson {
+  const { at, ...rest } = overrides;
+  return { teacherUid: "t1", endedAtMs: Date.parse(at), earningsCents: 1000, currency: "ILS", minutes: 5, ...rest };
+}
+
+function payout(overrides: Partial<PayoutRecordLite>): PayoutRecordLite {
+  return {
+    id: "p1",
+    teacherUid: "t1",
+    periodEndMs: NOV_1_MS,
+    throughMonth: "2026-10",
+    paidAtMs: Date.UTC(2026, 10, 9, 12),
+    amounts: { ILS: 5000 },
+    ...overrides,
+  };
+}
+
+describe("payoutPeriodEnd", () => {
+  it("defaults to last month: on 4 December it covers through November", () => {
+    expect(payoutPeriodEnd(DEC_4)).toEqual({ throughMonth: "2026-11", periodEndMs: DEC_1_MS });
+  });
+
+  it("wraps January back to December of the year before", () => {
+    expect(previousMonthId(new Date("2027-01-03T00:00:00Z"))).toBe("2026-12");
+    expect(payoutPeriodEnd(new Date("2027-01-03T00:00:00Z")).periodEndMs).toBe(Date.UTC(2027, 0, 1));
+  });
+
+  it("takes an earlier month, and ends December's period at 1 January", () => {
+    expect(payoutPeriodEnd(DEC_4, "2026-10")).toEqual({ throughMonth: "2026-10", periodEndMs: NOV_1_MS });
+    expect(payoutPeriodEnd(new Date("2027-02-01T00:00:00Z"), "2026-12").periodEndMs).toBe(Date.UTC(2027, 0, 1));
+  });
+
+  it("refuses the month still in progress, later months, and nonsense", () => {
+    expect(() => payoutPeriodEnd(DEC_4, "2026-12")).toThrow(PayoutInputError);
+    expect(() => payoutPeriodEnd(DEC_4, "2027-01")).toThrow(PayoutInputError);
+    expect(() => payoutPeriodEnd(DEC_4, "2026-13")).toThrow(PayoutInputError);
+    expect(() => payoutPeriodEnd(DEC_4, "November")).toThrow(PayoutInputError);
+  });
+});
+
+describe("lessonFromQuestion", () => {
+  const base = {
+    status: "completed",
+    teacherUid: "t1",
+    endedAt: { toMillis: () => Date.parse("2026-11-10T08:00:00Z") },
+    teacherEarnings: 12.5,
+    currencyCode: "ils",
+    durationSeconds: 300,
+  };
+
+  it("reads earnings in major units and the currency upper-cased", () => {
+    expect(lessonFromQuestion(base, "ILS")).toEqual({
+      teacherUid: "t1",
+      endedAtMs: Date.parse("2026-11-10T08:00:00Z"),
+      earningsCents: 1250,
+      currency: "ILS",
+      minutes: 5,
+    });
+  });
+
+  it("falls back to completedAt, then finishedAt, in any date shape", () => {
+    const { endedAt: _e, ...noEnd } = base;
+    expect(lessonFromQuestion({ ...noEnd, completedAt: "2026-11-11T00:00:00Z" }, "ILS")?.endedAtMs).toBe(
+      Date.parse("2026-11-11T00:00:00Z")
+    );
+    expect(lessonFromQuestion({ ...noEnd, finishedAt: 1_793_000_000 }, "ILS")?.endedAtMs).toBe(1_793_000_000_000);
+  });
+
+  it("skips what has nothing to pay", () => {
+    expect(lessonFromQuestion({ ...base, status: "in_progress" }, "ILS")).toBeNull();
+    expect(lessonFromQuestion({ ...base, teacherEarnings: 0 }, "ILS")).toBeNull();
+    expect(lessonFromQuestion({ ...base, teacherUid: "" }, "ILS")).toBeNull();
+    const { endedAt: _e, ...noEnd } = base;
+    expect(lessonFromQuestion(noEnd, "ILS")).toBeNull();
+  });
+
+  it("uses the default currency when the lesson has none", () => {
+    expect(lessonFromQuestion({ ...base, currencyCode: undefined }, "ILS")?.currency).toBe("ILS");
+  });
+});
+
+describe("summarizeUnpaidEarnings", () => {
+  it("owes November when the last payout covered through October", () => {
+    const [row, ...rest] = summarizeUnpaidEarnings({
+      lessons: [
+        lesson({ at: "2026-10-20T10:00:00Z" }), // paid already
+        lesson({ at: "2026-11-02T10:00:00Z" }),
+        lesson({ at: "2026-11-29T10:00:00Z", earningsCents: 250 }),
+        lesson({ at: "2026-12-02T10:00:00Z" }), // this month, not yet payable
+      ],
+      payouts: [payout({})],
+      createdAtMs: new Map([["t1", Date.UTC(2026, 0, 1)]]),
+      periodEndMs: DEC_1_MS,
+    });
+    expect(rest).toEqual([]);
+    expect(row.amounts).toEqual({ ILS: 1250 });
+    expect(row.lessonCount).toBe(2);
+    expect(row.fromSource).toBe("lastPayout");
+    expect(row.fromMs).toBe(NOV_1_MS);
+    expect(row.months.map((m) => m.monthId)).toEqual(["2026-11"]);
+  });
+
+  it("walks back across every unpaid month to the last payout", () => {
+    const [row] = summarizeUnpaidEarnings({
+      lessons: [
+        lesson({ at: "2026-08-15T10:00:00Z" }), // paid (through August)
+        lesson({ at: "2026-09-15T10:00:00Z" }),
+        lesson({ at: "2026-10-15T10:00:00Z" }),
+        lesson({ at: "2026-11-15T10:00:00Z" }),
+      ],
+      payouts: [payout({ periodEndMs: Date.UTC(2026, 8, 1), throughMonth: "2026-08" })],
+      createdAtMs: new Map(),
+      periodEndMs: DEC_1_MS,
+    });
+    expect(row.months.map((m) => m.monthId)).toEqual(["2026-09", "2026-10", "2026-11"]);
+    expect(row.amounts).toEqual({ ILS: 3000 });
+    expect(row.fromMs).toBe(Date.UTC(2026, 8, 1));
+  });
+
+  it("goes back to account creation when the teacher was never paid", () => {
+    const created = Date.UTC(2026, 5, 3);
+    const [row] = summarizeUnpaidEarnings({
+      lessons: [lesson({ at: "2026-07-01T10:00:00Z" }), lesson({ at: "2026-11-01T10:00:00Z" })],
+      payouts: [],
+      createdAtMs: new Map([["t1", created]]),
+      periodEndMs: DEC_1_MS,
+    });
+    expect(row.fromSource).toBe("accountCreated");
+    expect(row.fromMs).toBe(created);
+    expect(row.lastPayout).toBeNull();
+    expect(row.amounts).toEqual({ ILS: 2000 });
+  });
+
+  it("starts at the first lesson when the creation date is missing or later than it", () => {
+    const [row] = summarizeUnpaidEarnings({
+      lessons: [lesson({ at: "2026-07-01T10:00:00Z" })],
+      payouts: [],
+      createdAtMs: new Map([["t1", Date.UTC(2026, 9, 1)]]),
+      periodEndMs: DEC_1_MS,
+    });
+    expect(row.fromSource).toBe("firstLesson");
+    expect(row.fromMs).toBe(Date.parse("2026-07-01T10:00:00Z"));
+  });
+
+  it("leaves out a teacher already paid through the period", () => {
+    expect(
+      summarizeUnpaidEarnings({
+        lessons: [lesson({ at: "2026-11-15T10:00:00Z" })],
+        payouts: [payout({ periodEndMs: OCT_1_MS }), payout({ id: "p2", periodEndMs: DEC_1_MS, throughMonth: "2026-11" })],
+        createdAtMs: new Map(),
+        periodEndMs: DEC_1_MS,
+      })
+    ).toEqual([]);
+  });
+
+  it("counts a lesson at the very end of the month in that month (UTC)", () => {
+    const [row] = summarizeUnpaidEarnings({
+      lessons: [lesson({ at: "2026-11-30T23:59:59Z" }), lesson({ at: "2026-12-01T00:00:00Z" })],
+      payouts: [],
+      createdAtMs: new Map(),
+      periodEndMs: DEC_1_MS,
+    });
+    expect(row.lessonCount).toBe(1);
+  });
+
+  it("keeps currencies apart and sorts teachers by amount owed", () => {
+    const rows = summarizeUnpaidEarnings({
+      lessons: [
+        lesson({ at: "2026-11-02T10:00:00Z", teacherUid: "small", earningsCents: 100 }),
+        lesson({ at: "2026-11-02T10:00:00Z", teacherUid: "big", earningsCents: 9000 }),
+        lesson({ at: "2026-11-03T10:00:00Z", teacherUid: "big", earningsCents: 500, currency: "USD" }),
+      ],
+      payouts: [],
+      createdAtMs: new Map(),
+      periodEndMs: DEC_1_MS,
+    });
+    expect(rows.map((r) => r.teacherUid)).toEqual(["big", "small"]);
+    expect(rows[0].amounts).toEqual({ ILS: 9000, USD: 500 });
+    expect(rows[0].months[0].amounts).toEqual({ ILS: 9000, USD: 500 });
+  });
+});
+
+describe("admin input", () => {
+  it("parses paid amounts to minor units and drops zeros", () => {
+    expect(parsePaidAmounts({ ILS: "123.45", usd: 0 })).toEqual({ ILS: 12345 });
+    expect(() => parsePaidAmounts({ ILS: 0 })).toThrow(PayoutInputError);
+    expect(() => parsePaidAmounts({ ILS: -1 })).toThrow(PayoutInputError);
+    expect(() => parsePaidAmounts({ ILS: "" })).toThrow(PayoutInputError);
+    expect(() => parsePaidAmounts({ SHEKEL: 5 })).toThrow(PayoutInputError);
+    expect(() => parsePaidAmounts(null)).toThrow(PayoutInputError);
+  });
+
+  it("parses the date paid and refuses future or impossible dates", () => {
+    expect(parsePaidDate("2026-12-04", DEC_4)).toEqual({
+      paidDate: "2026-12-04",
+      paidAtMs: Date.UTC(2026, 11, 4, 12),
+    });
+    expect(() => parsePaidDate("2026-12-09", DEC_4)).toThrow(PayoutInputError);
+    expect(() => parsePaidDate("2026-02-30", DEC_4)).toThrow(PayoutInputError);
+    expect(() => parsePaidDate("4/12/2026", DEC_4)).toThrow(PayoutInputError);
+  });
+
+  it("accepts only the known payout channels", () => {
+    expect(parsePaidVia("Bank")).toBe("bank");
+    expect(parsePaidVia("bit")).toBe("bit");
+    expect(() => parsePaidVia("cash")).toThrow(PayoutInputError);
+  });
+
+  it("reads Timestamps, ISO strings, seconds and millis alike", () => {
+    expect(anyDateToMs({ toMillis: () => 5 })).toBe(5);
+    expect(anyDateToMs("2026-11-01T00:00:00Z")).toBe(NOV_1_MS);
+    expect(anyDateToMs(NOV_1_MS / 1000)).toBe(NOV_1_MS);
+    expect(anyDateToMs(NOV_1_MS)).toBe(NOV_1_MS);
+    expect(anyDateToMs({ _seconds: NOV_1_MS / 1000 })).toBe(NOV_1_MS);
+    expect(anyDateToMs("garbage")).toBeNull();
+  });
+});

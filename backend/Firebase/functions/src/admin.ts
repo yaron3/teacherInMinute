@@ -69,7 +69,7 @@ const ADMIN_EMAIL = process.env.ADMIN_EMAIL ?? "yaronj3@gmail.com";
  * without this check anyone able to create an account with the allowlisted
  * address would have had full admin.
  */
-function assertAdmin(req: CallableRequest): void {
+export function assertAdmin(req: CallableRequest): void {
   const token = req.auth?.token;
   const emailVerified = token?.email_verified === true;
   const hasClaim = token?.admin === true;

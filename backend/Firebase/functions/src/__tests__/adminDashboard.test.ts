@@ -17,8 +17,17 @@ const HTML = readFileSync(resolve(__dirname, "../../../admin.html"), "utf8")
 
 type Responder = (data: any) => any;
 
-function openConsole(responses: Record<string, Responder | object> = {}, url = "http://localhost:8080/admin.html") {
+/** The Firebase project the console starts on: `production` and `staging` are
+ *  stored as if picked on the sign-in card earlier, `null` is a first visit. */
+type ConsoleEnv = "production" | "staging" | null;
+
+function openConsole(
+  responses: Record<string, Responder | object> = {},
+  url = "http://localhost:8080/admin.html",
+  env: ConsoleEnv = "production"
+) {
   const calls: { name: string; data: any }[] = [];
+  const initializeApp = jest.fn();
   let authCallback: (user: unknown) => void = () => undefined;
   const confirm = jest.fn(() => true);
 
@@ -28,8 +37,11 @@ function openConsole(responses: Record<string, Responder | object> = {}, url = "
     pretendToBeVisual: true,
     beforeParse(window: any) {
       window.confirm = confirm;
+      if (env) {
+        try { window.localStorage.setItem("timAdmin.firebaseEnv", env); } catch { /* file: URL */ }
+      }
       window.firebase = {
-        initializeApp: () => undefined,
+        initializeApp,
         auth: Object.assign(
           () => ({
             onAuthStateChanged: (cb: (user: unknown) => void) => { authCallback = cb; },
@@ -60,7 +72,7 @@ function openConsole(responses: Record<string, Responder | object> = {}, url = "
   const settle = () => new Promise((r) => setTimeout(r, 0));
 
   return {
-    window, document, $, $$, calls, confirm, settle,
+    window, document, $, $$, calls, confirm, settle, initializeApp,
     callsTo: (name: string) => calls.filter((c) => c.name === name),
     signIn: async () => { authCallback({ uid: "admin", email: "admin@example.com" }); await settle(); },
     nav: async (label: string) => {
@@ -1386,5 +1398,180 @@ describe("loading every user", () => {
     release({ users: [user({ uid: "old", email: "old@a.com" })], nextPageToken: null });
     for (let i = 0; i < 3; i++) await page.settle();
     expect(page.$$("#students-table tr").map((r) => r.dataset.id)).toEqual(["new"]);
+  });
+});
+
+// ── Firebase project picker ───────────────────────────────────────────────────
+
+describe("Firebase project picker", () => {
+  it("on a first visit connects to nothing until a project is chosen", () => {
+    page = openConsole({}, "http://localhost:8080/admin.html", null);
+    expect(page.initializeApp).not.toHaveBeenCalled();
+    expect(page.$("#google-login").style.display).toBe("none");
+    expect(page.$$(".env-option.selected")).toHaveLength(0);
+  });
+
+  it("connects to the stored project and says which on every screen", () => {
+    page = openConsole({}, "http://localhost:8080/admin.html", "staging");
+    expect(page.initializeApp).toHaveBeenCalledTimes(1);
+    expect(page.initializeApp.mock.calls[0][0].projectId).toBe("teacher-in-a-moment-staging");
+    expect(page.$("#google-login").style.display).toBe("flex");
+    expect(page.$(".env-option.selected").dataset.env).toBe("staging");
+    expect(page.$("#env-badge").textContent).toContain("Staging");
+    expect(page.document.title).toBe("[Staging] TeacherMinute Admin");
+    expect(page.document.body.classList.contains("env-staging")).toBe(true);
+  });
+
+  it("takes ?env= over the stored choice, and remembers it", () => {
+    page = openConsole({}, "http://localhost:8080/admin.html?env=production", "staging");
+    expect(page.initializeApp.mock.calls[0][0].projectId).toBe("teacher-in-a-moment");
+    expect(page.window.localStorage.getItem("timAdmin.firebaseEnv")).toBe("production");
+  });
+
+  it("stores the project picked on the sign-in card", () => {
+    page = openConsole({}, "http://localhost:8080/admin.html", null);
+    page.$('.env-option[data-env="staging"]').click();
+    expect(page.window.localStorage.getItem("timAdmin.firebaseEnv")).toBe("staging");
+  });
+});
+
+// ── Teacher payouts ───────────────────────────────────────────────────────────
+
+function owedTeacher(overrides: any = {}) {
+  return {
+    teacherUid: "t-1", name: "Dana Levi", email: "dana@example.com", language: "he",
+    fromMs: Date.UTC(2026, 9, 1), fromSource: "lastPayout",
+    lastPayout: { id: "t-1_2026-09", throughMonth: "2026-09", periodEndMs: Date.UTC(2026, 9, 1), paidAtMs: Date.UTC(2026, 9, 9, 12), amounts: { ILS: 100 } },
+    amounts: { ILS: 84250 }, lessonCount: 41, minutes: 263,
+    months: [
+      { monthId: "2026-10", amounts: { ILS: 50000 }, lessonCount: 24, minutes: 150 },
+      { monthId: "2026-11", amounts: { ILS: 34250 }, lessonCount: 17, minutes: 113 },
+    ],
+    payoutMethod: null, payoutMethodSummary: "", lastNoticeAt: null,
+    ...overrides,
+  };
+}
+
+function payoutScanResult(teachers: any[]) {
+  return {
+    scannedAt: Date.now(), throughMonth: "2026-11", periodEndMs: Date.UTC(2026, 11, 1),
+    teachers, totals: {}, paidUpCount: 2, scannedLessons: 50, truncated: false, smtpConfigured: true,
+  };
+}
+
+async function openPayouts(responses: Record<string, Responder | object> = {}) {
+  page = openConsole({
+    adminDashboardStatus: dashboard(),
+    adminTeacherPayoutScan: payoutScanResult([
+      owedTeacher(),
+      owedTeacher({
+        teacherUid: "t-2", name: "John Smith", email: "john@example.com", language: "en",
+        fromSource: "accountCreated", lastPayout: null, amounts: { USD: 15600 },
+        months: [{ monthId: "2026-11", amounts: { USD: 15600 }, lessonCount: 12, minutes: 70 }],
+        payoutMethod: { type: "bank", bankCode: "12", bankName: "Bank Hapoalim", branchNumber: "532", accountNumber: "123456", accountHolderName: "John Smith" },
+      }),
+    ]),
+    adminListTeacherPayouts: { payouts: [] },
+    ...responses,
+  });
+  await page.signIn();
+  await page.nav("Teacher Payouts");
+  await page.settle();
+  return page;
+}
+
+describe("Teacher Payouts", () => {
+  it("scans through last month on opening, and lists who is owed with their account", async () => {
+    const p = await openPayouts();
+    const [scan] = p.callsTo("adminTeacherPayoutScan");
+    expect(scan.data.includeDemo).toBe(false);
+    expect(scan.data.throughMonth).toMatch(/^\d{4}-\d{2}$/);
+
+    const rows = p.$$("#payouts-table tr");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain("Dana Levi");
+    expect(rows[0].textContent).toContain("No payout account");
+    expect(rows[0].textContent).toContain("Paid through Sep 2026");
+    expect(rows[1].textContent).toContain("Bank Hapoalim");
+    expect(rows[1].textContent).toContain("123456");
+    expect(rows[1].textContent).toContain("Never paid");
+    // The email is offered only to the teacher with nowhere to send money.
+    expect(rows[0].textContent).toContain("Email");
+    expect(rows[1].textContent).not.toContain("Email");
+  });
+
+  it("records a payout with the date, amount and channel, and drops the row", async () => {
+    const p = await openPayouts({ adminRecordTeacherPayout: { payout: {} } });
+    p.button("#payouts-table tr:nth-child(2)", "✓ Mark paid").click();
+    expect((p.$("#payout-via") as HTMLSelectElement).value).toBe("bank");
+    (p.$("#payout-reference") as HTMLInputElement).value = "TRX-1";
+    p.button("#payout-modal", "✓ Record payment").click();
+    await p.settle();
+
+    const [rec] = p.callsTo("adminRecordTeacherPayout");
+    expect(rec.data).toMatchObject({
+      teacherUid: "t-2", throughMonth: "2026-11", amounts: { USD: "156.00" }, paidVia: "bank", reference: "TRX-1",
+    });
+    expect(rec.data.paidDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(p.confirm).not.toHaveBeenCalled();
+    expect(p.$$("#payouts-table tr")).toHaveLength(1);
+    expect(p.callsTo("adminListTeacherPayouts").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("asks before recording an amount that differs from what is owed", async () => {
+    const p = await openPayouts({ adminRecordTeacherPayout: { payout: {} } });
+    p.confirm.mockReturnValueOnce(false);
+    p.button("#payouts-table tr:nth-child(1)", "✓ Mark paid").click();
+    (p.$("#payout-amount-fields input") as HTMLInputElement).value = "100";
+    p.button("#payout-modal", "✓ Record payment").click();
+    await p.settle();
+    expect(p.confirm).toHaveBeenCalled();
+    expect(p.callsTo("adminRecordTeacherPayout")).toHaveLength(0);
+  });
+
+  it("emails a teacher with no account in their language, naming amount and months", async () => {
+    const p = await openPayouts({ adminSendPayoutMethodReminder: { sentAt: Date.now(), to: "dana@example.com" } });
+    p.button("#payouts-table tr:nth-child(1)", "✉ Email").click();
+    const body = (p.$("#payout-email-text") as HTMLTextAreaElement).value;
+    expect(body).toContain("הגדרות תשלום למורה");
+    expect(body).toContain("842.50");
+    expect(p.$("#payout-email-to").textContent).toContain("dana@example.com");
+
+    p.$('#payout-email-lang [data-lang="en"]').click();
+    expect((p.$("#payout-email-text") as HTMLTextAreaElement).value).toContain("Teacher Payout Settings");
+
+    p.button("#payout-email-modal", "✉ Send").click();
+    await p.settle();
+    const [sent] = p.callsTo("adminSendPayoutMethodReminder");
+    expect(sent.data.teacherUid).toBe("t-1");
+    expect(sent.data.subject).toContain("Teacher in a Minute");
+    // The recipient is the server's to choose, never the console's.
+    expect(sent.data.to).toBeUndefined();
+    expect(p.$("#payouts-table tr").textContent).toContain("Reminder sent");
+  });
+
+  it("lists the log, offering removal only for a teacher's latest record", async () => {
+    const entry = (id: string, isLatest: boolean) => ({
+      id, teacherUid: "t-1", teacherName: "Dana Levi", throughMonth: "2026-10", months: ["2026-10"],
+      paidDate: "2026-11-09", paidAt: Date.UTC(2026, 10, 9, 12), amounts: { ILS: 1000 }, computedAmounts: { ILS: 1200 },
+      paidVia: "bit", payoutMethodSummary: "0521234567", reference: "", note: "", recordedBy: "a@x", recordedAt: 1, isLatest,
+    });
+    const p = await openPayouts({ adminListTeacherPayouts: { payouts: [entry("new", true), entry("old", false)] } });
+    const rows = p.$$("#payout-log-table tr");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain("owed ₪12.00");
+    expect(rows[0].querySelector("button")).not.toBeNull();
+    expect(rows[1].querySelector("button")).toBeNull();
+
+    (rows[0].querySelector("button") as HTMLElement).click();
+    await p.settle();
+    expect(p.callsTo("adminDeleteTeacherPayout")[0].data).toEqual({ payoutId: "new" });
+  });
+
+  it("escapes teacher-written names", async () => {
+    const p = await openPayouts({ adminTeacherPayoutScan: payoutScanResult([owedTeacher({ name: EVIL })]) });
+    p.button("#payouts-table tr:nth-child(1)", "✓ Mark paid").click();
+    p.button("#payouts-table tr:nth-child(1)", "✉ Email").click();
+    expect(p.window.__pwned).toBeUndefined();
   });
 });

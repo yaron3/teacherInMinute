@@ -8,6 +8,11 @@
 // Replies to support tickets go out through their own account so they come
 // from the support address: SUPPORT_SMTP_HOST, SUPPORT_SMTP_PORT,
 // SUPPORT_SMTP_USER, SUPPORT_SMTP_PASS, SUPPORT_SMTP_FROM.
+//
+// Teacher payout notices (the admin console's Teacher Payouts page) go out
+// from the payments address the same way: PAYMENTS_SMTP_HOST,
+// PAYMENTS_SMTP_PORT, PAYMENTS_SMTP_USER, PAYMENTS_SMTP_PASS and optionally
+// PAYMENTS_SMTP_FROM (default: PAYMENTS_FROM_ADDRESS below).
 
 import * as nodemailer from "nodemailer";
 import { logger } from "firebase-functions";
@@ -43,6 +48,16 @@ function smtpConfigFromEnv(prefix: string): SmtpConfig {
 
 export const defaultSmtpConfig = () => smtpConfigFromEnv("SMTP_");
 export const supportSmtpConfig = () => smtpConfigFromEnv("SUPPORT_SMTP_");
+
+export const PAYMENTS_FROM_ADDRESS = "payments@moreh-lerega.co.il";
+
+/** The payments account. `from` falls back to the payments address rather than
+ *  to the login, so a relay that signs in with another user still sends as
+ *  payments@ (the relay must allow that address as a sender). */
+export function paymentsSmtpConfig(): SmtpConfig {
+  const config = smtpConfigFromEnv("PAYMENTS_SMTP_");
+  return { ...config, from: process.env.PAYMENTS_SMTP_FROM || `Payments <${PAYMENTS_FROM_ADDRESS}>` };
+}
 
 /**
  * Sends `mail`, or logs it when SMTP is not configured. Says which. Resolves
