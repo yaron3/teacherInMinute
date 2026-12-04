@@ -71,6 +71,10 @@ let logger = AppLogger(subsystem: "com.yaronj.tim", category: "TeacherMinute")
 			  }
 				}
 
+				// Over every screen, signed in or not, and under the splash so it
+				// appears as the splash fades.
+				ImportantMessageOverlay()
+
 				if isLaunching {
 				  LaunchSplashView()
 					.transition(.opacity)
