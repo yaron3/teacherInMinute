@@ -10,9 +10,11 @@
 // SUPPORT_SMTP_USER, SUPPORT_SMTP_PASS, SUPPORT_SMTP_FROM.
 //
 // Teacher payout notices (the admin console's Teacher Payouts page) go out
-// from the payments address the same way: PAYMENTS_SMTP_HOST,
-// PAYMENTS_SMTP_PORT, PAYMENTS_SMTP_USER, PAYMENTS_SMTP_PASS and optionally
-// PAYMENTS_SMTP_FROM (default: PAYMENTS_FROM_ADDRESS below).
+// from the payments mailbox: PAYMENTS_SMTP_USER, PAYMENTS_SMTP_PASS and
+// optionally PAYMENTS_SMTP_FROM (default: PAYMENTS_FROM_ADDRESS below). Every
+// moreh-lerega.co.il mailbox is on the same mail server, so the server is the
+// support account's (SUPPORT_SMTP_HOST/PORT), else the default one
+// (SMTP_HOST/PORT); PAYMENTS_SMTP_HOST/PORT override it if that ever changes.
 
 import * as nodemailer from "nodemailer";
 import { logger } from "firebase-functions";
@@ -51,12 +53,20 @@ export const supportSmtpConfig = () => smtpConfigFromEnv("SUPPORT_SMTP_");
 
 export const PAYMENTS_FROM_ADDRESS = "payments@moreh-lerega.co.il";
 
-/** The payments account. `from` falls back to the payments address rather than
- *  to the login, so a relay that signs in with another user still sends as
- *  payments@ (the relay must allow that address as a sender). */
+/** The payments mailbox: its own login, on the domain's shared server. The
+ *  port goes with whichever host was found, so a host is never paired with
+ *  another server's port. `from` falls back to the payments address rather
+ *  than to the login, so it always sends as payments@. */
 export function paymentsSmtpConfig(): SmtpConfig {
-  const config = smtpConfigFromEnv("PAYMENTS_SMTP_");
-  return { ...config, from: process.env.PAYMENTS_SMTP_FROM || `Payments <${PAYMENTS_FROM_ADDRESS}>` };
+  const env = (key: string) => process.env[key] || undefined;
+  const serverPrefix = ["PAYMENTS_SMTP_", "SUPPORT_SMTP_", "SMTP_"].find((p) => env(`${p}HOST`));
+  return {
+    host: serverPrefix ? env(`${serverPrefix}HOST`) : undefined,
+    port: Number((serverPrefix && env(`${serverPrefix}PORT`)) ?? 587),
+    user: env("PAYMENTS_SMTP_USER"),
+    pass: env("PAYMENTS_SMTP_PASS"),
+    from: env("PAYMENTS_SMTP_FROM") ?? `Payments <${PAYMENTS_FROM_ADDRESS}>`,
+  };
 }
 
 /**
