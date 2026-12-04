@@ -85,6 +85,11 @@ extension SettingsViewModeling {
         LocalizationSupport.localized("Your currency is set to Israeli Shekel (ILS) and cannot be changed for now.")
     }
     var currencyValueLabel: String { LocalizationSupport.localized("ILS") }
+    var boardSectionTitle: String { LocalizationSupport.localized("Board") }
+    var alwaysStraightenLabel: String { LocalizationSupport.localized("Always straighten lines and shapes") }
+    var alwaysStraightenFooterText: String {
+        LocalizationSupport.localized("Straightens what you draw on the lesson board as soon as you lift your finger. When off, pause at the end of a stroke to straighten it.")
+    }
 
     // MARK: Privacy controls
     var privacySectionTitle: String { LocalizationSupport.localized("Privacy") }

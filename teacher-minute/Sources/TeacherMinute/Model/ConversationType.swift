@@ -43,4 +43,8 @@ enum SessionPreferences {
     /// `@AppStorage` / `UserDefaults` key for the student's preferred default
     /// session type. Absent value means "audio call".
     static let defaultQuestionTypeKey = "defaultQuestionType"
+    /// `@AppStorage` / `UserDefaults` key: true when every pen stroke on the
+    /// lesson board is straightened as the finger lifts, not only one the
+    /// finger rests on. Absent value means off.
+    static let boardAlwaysStraightenKey = "boardAlwaysStraighten"
 }

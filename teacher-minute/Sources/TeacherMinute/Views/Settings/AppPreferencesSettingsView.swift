@@ -15,6 +15,7 @@ import SwiftUI
 struct AppPreferencesSettingsView: View {
   let viewModel: any SettingsViewModeling
   @AppStorage(SessionPreferences.defaultQuestionTypeKey) var defaultQuestionType = ConversationType.audio.rawValue
+  @AppStorage(SessionPreferences.boardAlwaysStraightenKey) var boardAlwaysStraighten = false
 
   @Environment(\.colorScheme) var colorScheme
   var theme: AppTheme {
@@ -39,6 +40,10 @@ struct AppPreferencesSettingsView: View {
 
         BrandRule()
       }
+
+      boardSection
+
+      BrandRule()
 
       VStack(alignment: .leading, spacing: 8) {
         sectionTitle(viewModel.currencySectionTitle, size: 17)
@@ -70,6 +75,29 @@ struct AppPreferencesSettingsView: View {
         defaultQuestionType = type.rawValue
       }
       footnote(viewModel.defaultSessionTypeFooterText)
+    }
+  }
+
+  /// Whether every pen stroke on the lesson board straightens as the finger
+  /// lifts, rather than only one the finger rests on.
+  private var boardSection: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      sectionTitle(viewModel.boardSectionTitle, size: 16)
+      HStack(spacing: 12) {
+        Text(viewModel.alwaysStraightenLabel)
+          .font(.system(size: 17))
+          .foregroundStyle(theme.onDarkFill)
+          .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 0)
+        BrandToggle(isOn: boardAlwaysStraighten) {
+          trackTap("preferences_always_straighten", detail: boardAlwaysStraighten ? "off" : "on")
+          boardAlwaysStraighten.toggle()
+        }
+        .accessibilityIdentifier("preferences_always_straighten")
+      }
+      .padding(.horizontal, 12)
+      .frame(minHeight: 52)
+      footnote(viewModel.alwaysStraightenFooterText)
     }
   }
 
