@@ -17,8 +17,17 @@ const HTML = readFileSync(resolve(__dirname, "../../../admin.html"), "utf8")
 
 type Responder = (data: any) => any;
 
-function openConsole(responses: Record<string, Responder | object> = {}, url = "http://localhost:8080/admin.html") {
+/** The Firebase project the console starts on: `production` and `staging` are
+ *  stored as if picked on the sign-in card earlier, `null` is a first visit. */
+type ConsoleEnv = "production" | "staging" | null;
+
+function openConsole(
+  responses: Record<string, Responder | object> = {},
+  url = "http://localhost:8080/admin.html",
+  env: ConsoleEnv = "production"
+) {
   const calls: { name: string; data: any }[] = [];
+  const initializeApp = jest.fn();
   let authCallback: (user: unknown) => void = () => undefined;
   const confirm = jest.fn(() => true);
 
@@ -28,8 +37,11 @@ function openConsole(responses: Record<string, Responder | object> = {}, url = "
     pretendToBeVisual: true,
     beforeParse(window: any) {
       window.confirm = confirm;
+      if (env) {
+        try { window.localStorage.setItem("timAdmin.firebaseEnv", env); } catch { /* file: URL */ }
+      }
       window.firebase = {
-        initializeApp: () => undefined,
+        initializeApp,
         auth: Object.assign(
           () => ({
             onAuthStateChanged: (cb: (user: unknown) => void) => { authCallback = cb; },
@@ -60,7 +72,7 @@ function openConsole(responses: Record<string, Responder | object> = {}, url = "
   const settle = () => new Promise((r) => setTimeout(r, 0));
 
   return {
-    window, document, $, $$, calls, confirm, settle,
+    window, document, $, $$, calls, confirm, settle, initializeApp,
     callsTo: (name: string) => calls.filter((c) => c.name === name),
     signIn: async () => { authCallback({ uid: "admin", email: "admin@example.com" }); await settle(); },
     nav: async (label: string) => {
@@ -1386,5 +1398,749 @@ describe("loading every user", () => {
     release({ users: [user({ uid: "old", email: "old@a.com" })], nextPageToken: null });
     for (let i = 0; i < 3; i++) await page.settle();
     expect(page.$$("#students-table tr").map((r) => r.dataset.id)).toEqual(["new"]);
+  });
+});
+
+// ── Firebase project picker ───────────────────────────────────────────────────
+
+describe("Firebase project picker", () => {
+  it("on a first visit connects to nothing until a project is chosen", () => {
+    page = openConsole({}, "http://localhost:8080/admin.html", null);
+    expect(page.initializeApp).not.toHaveBeenCalled();
+    expect(page.$("#google-login").style.display).toBe("none");
+    expect(page.$$(".env-option.selected")).toHaveLength(0);
+  });
+
+  it("connects to the stored project and says which on every screen", () => {
+    page = openConsole({}, "http://localhost:8080/admin.html", "staging");
+    expect(page.initializeApp).toHaveBeenCalledTimes(1);
+    expect(page.initializeApp.mock.calls[0][0].projectId).toBe("teacher-in-a-moment-staging");
+    expect(page.$("#google-login").style.display).toBe("flex");
+    expect(page.$(".env-option.selected").dataset.env).toBe("staging");
+    expect(page.$("#env-badge").textContent).toContain("Staging");
+    expect(page.document.title).toBe("[Staging] TeacherMinute Admin");
+    expect(page.document.body.classList.contains("env-staging")).toBe(true);
+  });
+
+  it("takes ?env= over the stored choice, and remembers it", () => {
+    page = openConsole({}, "http://localhost:8080/admin.html?env=production", "staging");
+    expect(page.initializeApp.mock.calls[0][0].projectId).toBe("teacher-in-a-moment");
+    expect(page.window.localStorage.getItem("timAdmin.firebaseEnv")).toBe("production");
+  });
+
+  it("stores the project picked on the sign-in card", () => {
+    page = openConsole({}, "http://localhost:8080/admin.html", null);
+    page.$('.env-option[data-env="staging"]').click();
+    expect(page.window.localStorage.getItem("timAdmin.firebaseEnv")).toBe("staging");
+  });
+});
+
+// ── Teacher payouts ───────────────────────────────────────────────────────────
+
+function owedTeacher(overrides: any = {}) {
+  return {
+    teacherUid: "t-1", name: "Dana Levi", email: "dana@example.com", language: "he",
+    fromMs: Date.UTC(2026, 9, 1), fromSource: "lastPayout",
+    lastPayout: { id: "t-1_2026-09", throughMonth: "2026-09", periodEndMs: Date.UTC(2026, 9, 1), paidAtMs: Date.UTC(2026, 9, 9, 12), amounts: { ILS: 100 } },
+    amounts: { ILS: 84250 }, lessonCount: 41, minutes: 263,
+    months: [
+      { monthId: "2026-10", amounts: { ILS: 50000 }, lessonCount: 24, minutes: 150 },
+      { monthId: "2026-11", amounts: { ILS: 34250 }, lessonCount: 17, minutes: 113 },
+    ],
+    payoutMethod: null, payoutMethodSummary: "", lastNoticeAt: null,
+    ...overrides,
+  };
+}
+
+function payoutScanResult(teachers: any[]) {
+  return {
+    scannedAt: Date.now(), throughMonth: "2026-11", periodEndMs: Date.UTC(2026, 11, 1),
+    teachers, totals: {}, paidUpCount: 2, scannedLessons: 50, truncated: false, smtpConfigured: true,
+  };
+}
+
+async function openPayouts(responses: Record<string, Responder | object> = {}) {
+  page = openConsole({
+    adminDashboardStatus: dashboard(),
+    adminTeacherPayoutScan: payoutScanResult([
+      owedTeacher(),
+      owedTeacher({
+        teacherUid: "t-2", name: "John Smith", email: "john@example.com", language: "en",
+        fromSource: "accountCreated", lastPayout: null, amounts: { USD: 15600 },
+        months: [{ monthId: "2026-11", amounts: { USD: 15600 }, lessonCount: 12, minutes: 70 }],
+        payoutMethod: { type: "bank", bankCode: "12", bankName: "Bank Hapoalim", branchNumber: "532", accountNumber: "123456", accountHolderName: "John Smith" },
+      }),
+    ]),
+    adminListTeacherPayouts: { payouts: [] },
+    adminListPayoutNotices: { notices: [] },
+    ...responses,
+  });
+  await page.signIn();
+  await page.nav("Teacher Payouts");
+  await page.settle();
+  return page;
+}
+
+describe("Teacher Payouts", () => {
+  it("scans through last month on opening, and lists who is owed with their account", async () => {
+    const p = await openPayouts();
+    const [scan] = p.callsTo("adminTeacherPayoutScan");
+    expect(scan.data.includeDemo).toBe(false);
+    expect(scan.data.throughMonth).toMatch(/^\d{4}-\d{2}$/);
+
+    const rows = p.$$("#payouts-table tr");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain("Dana Levi");
+    expect(rows[0].textContent).toContain("No payout account");
+    expect(rows[0].textContent).toContain("Paid through Sep 2026");
+    expect(rows[1].textContent).toContain("Bank Hapoalim");
+    expect(rows[1].textContent).toContain("123456");
+    expect(rows[1].textContent).toContain("Never paid");
+    // The email is offered only to the teacher with nowhere to send money.
+    expect(rows[0].textContent).toContain("Email");
+    expect(rows[1].textContent).not.toContain("Email");
+  });
+
+  it("records a payout with the date, amount and channel, and drops the row", async () => {
+    const p = await openPayouts({ adminRecordTeacherPayout: { payout: {} } });
+    p.button("#payouts-table tr:nth-child(2)", "✓ Mark paid").click();
+    expect((p.$("#payout-via") as HTMLSelectElement).value).toBe("bank");
+    (p.$("#payout-reference") as HTMLInputElement).value = "TRX-1";
+    p.button("#payout-modal", "✓ Record payment").click();
+    await p.settle();
+
+    const [rec] = p.callsTo("adminRecordTeacherPayout");
+    expect(rec.data).toMatchObject({
+      teacherUid: "t-2", throughMonth: "2026-11", amounts: { USD: "156.00" }, paidVia: "bank", reference: "TRX-1",
+    });
+    expect(rec.data.paidDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(p.confirm).not.toHaveBeenCalled();
+    expect(p.$$("#payouts-table tr")).toHaveLength(1);
+    expect(p.callsTo("adminListTeacherPayouts").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("notifies the teacher by default and says what reached them", async () => {
+    const p = await openPayouts({ adminRecordTeacherPayout: { payout: {}, notified: { inbox: true, devices: 2, devicesSent: 1 } } });
+    p.button("#payouts-table tr:nth-child(2)", "✓ Mark paid").click();
+    expect((p.$("#payout-notify") as HTMLInputElement).checked).toBe(true);
+    p.button("#payout-modal", "✓ Record payment").click();
+    await p.settle();
+    expect(p.callsTo("adminRecordTeacherPayout")[0].data.notifyTeacher).toBe(true);
+    expect(p.$("#toast").textContent).toContain("🔔 message sent · push to 1 device");
+  });
+
+  it("records an old payment quietly when unticked, and ticks it again next time", async () => {
+    const p = await openPayouts({ adminRecordTeacherPayout: { payout: {}, notified: null } });
+    p.button("#payouts-table tr:nth-child(2)", "✓ Mark paid").click();
+    (p.$("#payout-notify") as HTMLInputElement).checked = false;
+    p.button("#payout-modal", "✓ Record payment").click();
+    await p.settle();
+    expect(p.callsTo("adminRecordTeacherPayout")[0].data.notifyTeacher).toBe(false);
+    expect(p.$("#toast").textContent).not.toContain("🔔");
+
+    p.button("#payouts-table tr:nth-child(1)", "✓ Mark paid").click();
+    expect((p.$("#payout-notify") as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("asks before recording an amount that differs from what is owed", async () => {
+    const p = await openPayouts({ adminRecordTeacherPayout: { payout: {} } });
+    p.confirm.mockReturnValueOnce(false);
+    p.button("#payouts-table tr:nth-child(1)", "✓ Mark paid").click();
+    (p.$("#payout-amount-fields input") as HTMLInputElement).value = "100";
+    p.button("#payout-modal", "✓ Record payment").click();
+    await p.settle();
+    expect(p.confirm).toHaveBeenCalled();
+    expect(p.callsTo("adminRecordTeacherPayout")).toHaveLength(0);
+  });
+
+  it("emails a teacher with no account in their language, naming amount and months", async () => {
+    const p = await openPayouts({ adminSendPayoutMethodReminder: { sentAt: Date.now(), to: "dana@example.com" } });
+    p.button("#payouts-table tr:nth-child(1)", "✉ Email").click();
+    const body = (p.$("#payout-email-text") as HTMLTextAreaElement).value;
+    expect(body).toContain("הגדרות תשלום למורה");
+    expect(body).toContain("842.50");
+    expect(p.$("#payout-email-to").textContent).toContain("dana@example.com");
+
+    p.$('#payout-email-lang [data-lang="en"]').click();
+    expect((p.$("#payout-email-text") as HTMLTextAreaElement).value).toContain("Teacher Payout Settings");
+
+    p.button("#payout-email-modal", "✉ Send").click();
+    await p.settle();
+    const [sent] = p.callsTo("adminSendPayoutMethodReminder");
+    expect(sent.data.teacherUid).toBe("t-1");
+    expect(sent.data.subject).toContain("Teacher in a Minute");
+    // The recipient is the server's to choose, never the console's.
+    expect(sent.data.to).toBeUndefined();
+    expect(p.$("#payouts-table tr").textContent).toContain("1 reminder · last");
+    // The log is reloaded so the new email shows in it.
+    expect(p.callsTo("adminListPayoutNotices").filter((c) => !c.data.teacherUid)).toHaveLength(2);
+  });
+
+  it("lists the log, offering removal only for a teacher's latest record", async () => {
+    const entry = (id: string, isLatest: boolean) => ({
+      id, teacherUid: "t-1", teacherName: "Dana Levi", throughMonth: "2026-10", months: ["2026-10"],
+      paidDate: "2026-11-09", paidAt: Date.UTC(2026, 10, 9, 12), amounts: { ILS: 1000 }, computedAmounts: { ILS: 1200 },
+      paidVia: "bit", payoutMethodSummary: "0521234567", reference: "", note: "", recordedBy: "a@x", recordedAt: 1, isLatest,
+    });
+    const p = await openPayouts({ adminListTeacherPayouts: { payouts: [entry("new", true), entry("old", false)] } });
+    const rows = p.$$("#payout-log-table tr");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain("owed ₪12.00");
+    expect(rows[0].querySelector("button")).not.toBeNull();
+    expect(rows[1].querySelector("button")).toBeNull();
+
+    (rows[0].querySelector("button") as HTMLElement).click();
+    expect(p.$("#payout-undo-modal").classList.contains("open")).toBe(true);
+    expect(p.$("#payout-undo-summary").textContent).toContain("Dana Levi");
+
+    // A reason is required; "Other" needs words.
+    p.button("#payout-undo-modal", "↩ Undo payment").click();
+    await p.settle();
+    expect(p.callsTo("adminDeleteTeacherPayout")).toHaveLength(0);
+    (p.$('input[name="payout-undo-reason"][value="other"]') as HTMLInputElement).checked = true;
+    p.window.updateUndoNote();
+    expect(p.$("#payout-undo-note-label").textContent).toBe("Reason (required)");
+    p.button("#payout-undo-modal", "↩ Undo payment").click();
+    await p.settle();
+    expect(p.callsTo("adminDeleteTeacherPayout")).toHaveLength(0);
+
+    (p.$('input[name="payout-undo-reason"][value="refund"]') as HTMLInputElement).checked = true;
+    (p.$("#payout-undo-note") as HTMLTextAreaElement).value = " Bank returned it ";
+    p.button("#payout-undo-modal", "↩ Undo payment").click();
+    await p.settle();
+    expect(p.callsTo("adminDeleteTeacherPayout")[0].data).toEqual({ payoutId: "new", reason: "refund", note: "Bank returned it" });
+    expect(p.callsTo("adminTeacherPayoutScan")).toHaveLength(2);
+  });
+
+  it("keeps undone payments in the log with their reason", async () => {
+    const undone = {
+      id: "u1", payoutId: "t-1_2026-10", teacherUid: "t-1", teacherName: "Dana Levi", throughMonth: "2026-10", months: ["2026-10"],
+      paidDate: "2026-11-09", amounts: { ILS: 1000 }, paidVia: "bank", undoReason: "mistake", undoNote: "Wrong teacher",
+      undoneBy: "admin@x", undoneAt: Date.UTC(2026, 11, 1),
+    };
+    const p = await openPayouts({ adminListTeacherPayouts: { payouts: [], undone: [undone] } });
+    const row = p.$("#payout-log-table tr.payout-undone");
+    expect(row.textContent).toContain("↩ Undone · Marked paid by mistake");
+    expect(row.textContent).toContain("Wrong teacher");
+    expect(row.textContent).toContain("admin@x");
+    expect(row.querySelector("button")).toBeNull();
+  });
+
+  it("escapes teacher-written names", async () => {
+    const p = await openPayouts({ adminTeacherPayoutScan: payoutScanResult([owedTeacher({ name: EVIL })]) });
+    p.button("#payouts-table tr:nth-child(1)", "✓ Mark paid").click();
+    p.button("#payouts-table tr:nth-child(1)", "✉ Email").click();
+    expect(p.window.__pwned).toBeUndefined();
+  });
+});
+
+describe("Teacher Payouts — lessons behind an amount", () => {
+  const lessonsReply = {
+    teacherUid: "t-1", payoutId: null, throughMonth: "2026-11", startMs: Date.UTC(2026, 9, 1), endMs: Date.UTC(2026, 11, 1),
+    totals: { ILS: 84250 },
+    lessons: [
+      { questionId: "q1", endedAt: "2026-10-03T10:00:00.000Z", acceptedAt: "2026-10-03T09:50:00.000Z", durationSeconds: 600, lessonSeconds: 571,
+        earningsCents: 50000, costCents: 0, currency: "ILS", studentName: "Avi", studentImageURL: "", text: "Fractions", topic: "Math", photoUrls: [], studentRating: 5 },
+      { questionId: "q2", endedAt: "2026-11-20T10:00:00.000Z", acceptedAt: "2026-11-20T09:55:00.000Z", durationSeconds: 300, lessonSeconds: 280,
+        earningsCents: 34250, costCents: 0, currency: "ILS", studentName: "Maya", studentImageURL: "", text: "", topic: "English", photoUrls: [], studentRating: 0 },
+    ],
+  };
+
+  it("clicking a teacher lists the lessons owed, by month, adding up to the row", async () => {
+    const p = await openPayouts({ adminTeacherPayoutLessons: lessonsReply });
+    p.$("#payouts-table tr").click();
+    await p.settle();
+    expect(p.callsTo("adminTeacherPayoutLessons")[0].data).toEqual({ teacherUid: "t-1", throughMonth: "2026-11" });
+    expect(p.$("#payout-lessons-modal").classList.contains("open")).toBe(true);
+    const body = p.$("#payout-lessons-body").textContent!;
+    expect(body).toContain("October 2026 · 1 lesson");
+    expect(body).toContain("November 2026 · 1 lesson");
+    expect(body).toContain("Avi");
+    expect(body).toContain("Maya");
+    expect(body).not.toContain("Scan again");
+  });
+
+  it("warns when the lessons no longer add up to the scanned amount", async () => {
+    const p = await openPayouts({ adminTeacherPayoutLessons: { ...lessonsReply, totals: { ILS: 1 } } });
+    p.$("#payouts-table tr").click();
+    await p.settle();
+    expect(p.$("#payout-lessons-body").textContent).toContain("Scan again");
+  });
+
+  it("the row's buttons do their own thing, not open the lessons", async () => {
+    const p = await openPayouts({ adminTeacherPayoutLessons: lessonsReply });
+    p.button("#payouts-table tr:nth-child(1)", "✓ Mark paid").click();
+    p.button("#payouts-table tr:nth-child(1)", "✉ Email").click();
+    await p.settle();
+    expect(p.callsTo("adminTeacherPayoutLessons")).toHaveLength(0);
+  });
+
+  it("clicking a log record lists the lessons that payment covered", async () => {
+    const record = {
+      id: "t-1_2026-10", teacherUid: "t-1", teacherName: "Dana Levi", throughMonth: "2026-10", months: ["2026-10"],
+      paidDate: "2026-11-09", paidAt: 1, amounts: { ILS: 50000 }, computedAmounts: { ILS: 50000 }, paidVia: "bank", isLatest: true,
+    };
+    const p = await openPayouts({
+      adminListTeacherPayouts: { payouts: [record] },
+      adminTeacherPayoutLessons: { ...lessonsReply, payoutId: record.id, lessons: [lessonsReply.lessons[0]], totals: { ILS: 50000 } },
+    });
+    p.$("#payout-log-table tr").click();
+    await p.settle();
+    expect(p.callsTo("adminTeacherPayoutLessons")[0].data).toEqual({ payoutId: "t-1_2026-10" });
+    expect(p.$("#payout-lessons-title").textContent).toContain("Dana Levi");
+    expect(p.$("#payout-lessons-body").textContent).toContain("Avi");
+  });
+});
+
+describe("Teacher Payouts — transfer summary", () => {
+  const bank = { type: "bank", bankCode: "12", bankName: "Bank Hapoalim", branchNumber: "532", accountNumber: "123456", accountHolderName: "Noa Cohen" };
+  const scan = () => payoutScanResult([
+    owedTeacher(), // no account, ₪842.50, 263 min
+    owedTeacher({
+      teacherUid: "t-2", name: "Noa Cohen", email: "noa@example.com", amounts: { ILS: 12000 }, minutes: 45, lessonCount: 8,
+      months: [{ monthId: "2026-11", amounts: { ILS: 12000 }, lessonCount: 8, minutes: 45 }], payoutMethod: bank,
+    }),
+    owedTeacher({
+      teacherUid: "t-3", name: "=HYPERLINK(\"x\")", email: "pp@example.com", amounts: { USD: 15600 }, minutes: 70, lessonCount: 12,
+      months: [{ monthId: "2026-11", amounts: { USD: 15600 }, lessonCount: 12, minutes: 70 }],
+      payoutMethod: { type: "paypal", email: "pp@example.com", verified: true },
+    }),
+  ]);
+
+  it("shows on the page how much waits for payout details", async () => {
+    const p = await openPayouts({ adminTeacherPayoutScan: scan() });
+    expect(p.$("#payout-stats").textContent).toContain("₪842.50 waiting for their details");
+    expect((p.$("#payout-summary-btn") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("groups transfers by channel with their details, and totals what is ready and waiting", async () => {
+    const p = await openPayouts({ adminTeacherPayoutScan: scan() });
+    p.$("#payout-summary-btn").click();
+    expect(p.$("#payout-summary-modal").classList.contains("open")).toBe(true);
+    const body = p.$("#payout-summary-body").textContent!;
+    expect(body).toContain("Ready to transfer");
+    expect(body).toContain("₪120.00 + $156.00");
+    expect(body).toContain("Waiting for payout details");
+    expect(body).toContain("Bank transfers");
+    expect(body).toContain("Branch 532");
+    expect(body).toContain("Account 123456");
+    expect(body).toContain("Holder: Noa Cohen");
+    expect(body).toContain("45 min");
+    expect(body).toContain("Oct 2026, Nov 2026"); // the waiting teacher's months
+    expect(body).toContain("pp@example.com");
+  });
+
+  it("copies the whole summary as text", async () => {
+    const p = await openPayouts({ adminTeacherPayoutScan: scan() });
+    const text: string = p.window.payoutSummaryText();
+    expect(text).toContain("Ready to transfer: ₪120.00 + $156.00 (2)");
+    expect(text).toContain("Waiting for payout details: ₪842.50 (1)");
+    expect(text).toContain("1. Noa Cohen — ₪120.00 — Bank Hapoalim (12) · Branch 532 · Account 123456 · Noa Cohen — 45 min — Nov 2026");
+    expect(text).toContain("- Dana Levi (dana@example.com) — ₪842.50 — 263 min — Oct 2026, Nov 2026");
+  });
+
+  it("exports a CSV a spreadsheet cannot run a name from", async () => {
+    const p = await openPayouts({ adminTeacherPayoutScan: scan() });
+    let csv = "";
+    p.window.Blob = class { constructor(parts: string[]) { csv = parts.join(""); } };
+    p.window.URL.createObjectURL = () => "blob:x";
+    p.window.URL.revokeObjectURL = () => undefined;
+    p.window.HTMLAnchorElement.prototype.click = () => undefined;
+    p.window.downloadPayoutSummaryCsv();
+
+    const lines = csv.replace(/^﻿/, "").split("\n");
+    expect(lines[0]).toContain("Account number");
+    expect(lines.find((l) => l.includes("Noa Cohen"))).toContain("Ready,Bank,Noa Cohen,noa@example.com,Bank Hapoalim,12,532,123456,Noa Cohen,,,120.00,ILS,45,8,2026-11");
+    expect(lines.find((l) => l.includes("Dana Levi"))).toContain("Waiting for details");
+    expect(lines.find((l) => l.includes("HYPERLINK"))).toContain(`"'=HYPERLINK(""x"")"`);
+  });
+});
+
+describe("Teacher Payouts — teacher info and demo", () => {
+  /** The full shape adminGetUserDetail returns, as the detail modal reads it. */
+  const teacherDetail = (firestore: any = {}) => ({
+    auth: { uid: "t-1", email: "dana@example.com", providers: ["google.com"] },
+    firestore: { role: "teacher", fullName: "Dana Levi", ...firestore },
+    teacherDoc: null, purchases: [], questions: [], taughtQuestions: [], ratings: [],
+    messages: [], presence: { status: "offline", subjects: [] }, onlineEntry: null,
+  });
+
+  it("opens the teacher's details from the row without opening the lessons", async () => {
+    const p = await openPayouts({ adminGetUserDetail: teacherDetail() });
+    p.button("#payouts-table tr:nth-child(1)", "👤 Info").click();
+    await p.settle();
+    expect(p.callsTo("adminGetUserDetail")[0].data).toEqual({ uid: "t-1" });
+    expect(p.callsTo("adminTeacherPayoutLessons")).toHaveLength(0);
+    expect(p.$("#user-modal").classList.contains("open")).toBe(true);
+  });
+
+  it("marks the teacher as demo from their details and scans again", async () => {
+    const detail = teacherDetail();
+    const p = await openPayouts({ adminGetUserDetail: detail, adminSetDemoUsers: { updated: 1 } });
+    p.button("#payouts-table tr:nth-child(1)", "👤 Info").click();
+    await p.settle();
+    p.button("#user-modal-body", "🧪 Mark as demo").click();
+    await p.settle();
+    await p.settle();
+    expect(p.callsTo("adminSetDemoUsers")[0].data).toEqual({ uids: ["t-1"], isDemo: true });
+    expect(p.callsTo("adminTeacherPayoutScan")).toHaveLength(2);
+  });
+
+  it("shows a demo teacher as such, with the way back", async () => {
+    const p = await openPayouts({ adminGetUserDetail: teacherDetail({ isDemoUser: true }) });
+    p.button("#payouts-table tr:nth-child(1)", "👤 Info").click();
+    await p.settle();
+    expect(p.$("#user-modal-title").textContent).toContain("demo");
+    expect(p.button("#user-modal-body", "Unmark demo")).toBeDefined();
+  });
+});
+
+describe("Teacher Payouts — disapproving a lesson", () => {
+  const lesson = (id: string, overrides: any = {}) => ({
+    questionId: id, endedAt: "2026-11-03T10:00:00.000Z", acceptedAt: "2026-11-03T09:50:00.000Z", durationSeconds: 300, lessonSeconds: 290,
+    earningsCents: 5000, costCents: 0, currency: "ILS", studentName: "Avi", studentImageURL: "", text: "", topic: "Math",
+    photoUrls: [], studentRating: 0, disapproval: null, ...overrides,
+  });
+  const owedLessons = (lessons: any[], editable = true) => {
+    const totals: any = {}; const disapprovedTotals: any = {};
+    lessons.forEach((l) => { const into = l.disapproval ? disapprovedTotals : totals; into[l.currency] = (into[l.currency] || 0) + l.earningsCents; });
+    return { teacherUid: "t-1", throughMonth: "2026-11", startMs: null, endMs: Date.UTC(2026, 11, 1), lessons, totals, disapprovedTotals, editable };
+  };
+
+  async function openLessons(reply: any, extra: Record<string, any> = {}) {
+    const p = await openPayouts({ adminTeacherPayoutLessons: reply, adminSetLessonDisapproval: { ok: true }, ...extra });
+    p.$("#payouts-table tr").click();
+    await p.settle();
+    return p;
+  }
+
+  it("disapproves as a testing question by default, then scans and reloads", async () => {
+    const p = await openLessons(owedLessons([lesson("q1"), lesson("q2")]));
+    p.button("#payout-lessons-body tbody tr:nth-child(2)", "✕ Disapprove").click();
+    expect(p.$("#lesson-disapprove-modal").classList.contains("open")).toBe(true);
+    expect(p.$("#disapprove-note-label").textContent).toBe("Note (optional)");
+    p.button("#lesson-disapprove-modal", "✕ Don't pay").click();
+    await p.settle(); await p.settle(); await p.settle();
+
+    expect(p.callsTo("adminSetLessonDisapproval")[0].data).toEqual({ questionId: "q1", disapproved: true, reason: "testing", note: "" });
+    expect(p.callsTo("adminTeacherPayoutScan")).toHaveLength(2);
+    expect(p.callsTo("adminTeacherPayoutLessons")).toHaveLength(2);
+  });
+
+  it("requires a reason in words for Other", async () => {
+    const p = await openLessons(owedLessons([lesson("q1")]));
+    p.button("#payout-lessons-body tbody tr:nth-child(2)", "✕ Disapprove").click();
+    (p.$('input[name="disapprove-reason"][value="other"]') as HTMLInputElement).checked = true;
+    p.window.updateDisapproveNote();
+    expect(p.$("#disapprove-note-label").textContent).toBe("Reason (required)");
+
+    p.button("#lesson-disapprove-modal", "✕ Don't pay").click();
+    await p.settle();
+    expect(p.callsTo("adminSetLessonDisapproval")).toHaveLength(0);
+
+    (p.$("#disapprove-note") as HTMLTextAreaElement).value = "Duplicate of an earlier lesson";
+    p.button("#lesson-disapprove-modal", "✕ Don't pay").click();
+    await p.settle();
+    expect(p.callsTo("adminSetLessonDisapproval")[0].data).toMatchObject({ reason: "other", note: "Duplicate of an earlier lesson" });
+  });
+
+  it("lists a disapproved lesson with its reason, out of the totals, and can approve it again", async () => {
+    const held = lesson("q2", { studentName: "Maya", earningsCents: 3000, disapproval: { reason: "other", note: "Duplicate", by: "a@x", at: 1 } });
+    const p = await openLessons(owedLessons([lesson("q1"), held]));
+    const body = p.$("#payout-lessons-body").textContent!;
+    expect(body).toContain("To pay₪50.00");
+    expect(body).toContain("Disapproved — not paid₪30.00");
+    expect(body).toContain("+ 1 disapproved");
+    expect(body).toContain("✕ Other");
+    expect(body).toContain("Duplicate");
+    expect(p.$("#payout-lessons-body tr.lesson-disapproved")).not.toBeNull();
+
+    p.button("#payout-lessons-body tr.lesson-disapproved", "✓ Approve").click();
+    await p.settle();
+    expect(p.callsTo("adminSetLessonDisapproval")[0].data).toEqual({ questionId: "q2", disapproved: false });
+  });
+
+  it("offers no changes for lessons a recorded payout covered", async () => {
+    const p = await openLessons(owedLessons([lesson("q1")], false));
+    expect(p.$("#payout-lessons-body").textContent).not.toContain("Disapprove");
+  });
+});
+
+describe("Teacher Payouts — marking a teacher as demo", () => {
+  it("marks a teacher as demo straight from their row, and scans again", async () => {
+    const p = await openPayouts({ adminSetDemoUsers: { updated: 1 } });
+    p.button("#payouts-table tr:nth-child(1)", "🧪 Mark demo").click();
+    await p.settle(); await p.settle();
+    expect(p.confirm).toHaveBeenCalled();
+    expect(p.callsTo("adminSetDemoUsers")[0].data).toEqual({ uids: ["t-1"], isDemo: true });
+    expect(p.callsTo("adminTeacherPayoutLessons")).toHaveLength(0);
+    expect(p.callsTo("adminTeacherPayoutScan")).toHaveLength(2);
+  });
+
+  it("offers Unmark demo for a teacher already marked", async () => {
+    const p = await openPayouts({ adminTeacherPayoutScan: payoutScanResult([owedTeacher({ isDemoUser: true })]), adminSetDemoUsers: { updated: 1 } });
+    p.button("#payouts-table tr:nth-child(1)", "Unmark demo").click();
+    await p.settle();
+    expect(p.callsTo("adminSetDemoUsers")[0].data).toEqual({ uids: ["t-1"], isDemo: false });
+  });
+
+  it("marks the teacher from their lessons list, closing it", async () => {
+    const p = await openPayouts({
+      adminTeacherPayoutLessons: { teacherUid: "t-1", throughMonth: "2026-11", startMs: null, endMs: 1, lessons: [], totals: {}, disapprovedTotals: {}, editable: true },
+      adminSetDemoUsers: { updated: 1 },
+    });
+    p.$("#payouts-table tr").click();
+    await p.settle();
+    p.button("#payout-lessons-body", "🧪 Mark teacher as demo").click();
+    await p.settle(); await p.settle();
+    expect(p.callsTo("adminSetDemoUsers")[0].data).toEqual({ uids: ["t-1"], isDemo: true });
+    expect(p.$("#payout-lessons-modal").classList.contains("open")).toBe(false);
+  });
+
+  it("does nothing when the admin cancels", async () => {
+    const p = await openPayouts({ adminSetDemoUsers: { updated: 1 } });
+    p.confirm.mockReturnValueOnce(false);
+    p.button("#payouts-table tr:nth-child(1)", "🧪 Mark demo").click();
+    await p.settle();
+    expect(p.callsTo("adminSetDemoUsers")).toHaveLength(0);
+  });
+});
+
+describe("Contact email", () => {
+  const detail = (firestore: any = {}) => ({
+    auth: { uid: "t-1", email: "login@example.com", providers: ["google.com"] },
+    firestore: { role: "teacher", fullName: "Dana Levi", ...firestore },
+    teacherDoc: null, purchases: [], questions: [], taughtQuestions: [], ratings: [],
+    messages: [], presence: { status: "offline", subjects: [] }, onlineEntry: null,
+  });
+  const editButton = (p: any) =>
+    p.$$("#user-modal-body .info-row").find((r: HTMLElement) => r.textContent!.includes("Contact email"))!.querySelector("button")!;
+
+  it("shows it in the user's details and sets it from there", async () => {
+    const p = await openPayouts({ adminGetUserDetail: detail(), adminMutateUser: { success: true, contactEmail: "pay@example.com" } });
+    p.button("#payouts-table tr:nth-child(1)", "👤 Info").click();
+    await p.settle();
+    expect(p.$("#user-modal-body").textContent).toContain("same as sign-in");
+
+    p.window.prompt = () => " pay@example.com ";
+    editButton(p).click();
+    await p.settle(); await p.settle();
+    expect(p.callsTo("adminMutateUser")[0].data).toEqual({ action: "setContactEmail", uid: "t-1", email: "pay@example.com" });
+    expect(p.callsTo("adminTeacherPayoutScan")).toHaveLength(2);
+  });
+
+  it("clears it with an empty answer, and does nothing on cancel", async () => {
+    const p = await openPayouts({ adminGetUserDetail: detail({ contactEmail: "pay@example.com" }), adminMutateUser: { success: true, contactEmail: null } });
+    p.button("#payouts-table tr:nth-child(1)", "👤 Info").click();
+    await p.settle();
+    expect(p.$("#user-modal-body").textContent).toContain("pay@example.com");
+
+    p.window.prompt = () => null;
+    editButton(p).click();
+    await p.settle();
+    expect(p.callsTo("adminMutateUser")).toHaveLength(0);
+
+    p.window.prompt = () => "";
+    editButton(p).click();
+    await p.settle();
+    expect(p.callsTo("adminMutateUser")[0].data).toEqual({ action: "setContactEmail", uid: "t-1", email: "" });
+  });
+
+  it("on Teacher Payouts, shows the contact email and sends the reminder there", async () => {
+    const p = await openPayouts({
+      adminTeacherPayoutScan: payoutScanResult([owedTeacher({ email: "pay@example.com", loginEmail: "login@example.com", contactEmail: "pay@example.com" })]),
+    });
+    const row = p.$("#payouts-table tr").textContent!;
+    expect(row).toContain("login@example.com");
+    expect(row).toContain("✉ pay@example.com");
+    p.button("#payouts-table tr:nth-child(1)", "✉ Email").click();
+    expect(p.$("#payout-email-to").textContent).toContain("pay@example.com (contact email)");
+  });
+});
+
+describe("Teacher Payouts — reminder email log", () => {
+  const notice = (id: string, overrides: any = {}) => ({
+    id, teacherUid: "t-1", teacherName: "Dana Levi", to: "dana@example.com", from: "Payments <payments@moreh-lerega.co.il>",
+    subject: "יש לך תשלום שממתין", text: "שלום דנה,\nיש לך ₪842.50", amounts: { ILS: 84250 },
+    sentAt: Date.UTC(2026, 11, 2, 9), sentBy: "admin@example.com", status: "sent", error: null, ...overrides,
+  });
+
+  it("lists every reminder sent and opens the full message", async () => {
+    const p = await openPayouts({
+      adminListPayoutNotices: { notices: [notice("n2"), notice("n1", { status: "failed", error: "SMTP 535", sentBy: "b@example.com" })] },
+    });
+    expect(p.callsTo("adminListPayoutNotices")[0].data).toEqual({ limit: 200 });
+    const rows = p.$$("#payout-notices-table tr");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain("Dana Levi");
+    expect(rows[0].textContent).toContain("dana@example.com");
+    expect(rows[0].textContent).toContain("₪842.50");
+    expect(rows[0].textContent).toContain("admin@example.com");
+    expect(rows[1].textContent).toContain("failed");
+
+    rows[0].click();
+    expect(p.$("#payout-notice-modal").classList.contains("open")).toBe(true);
+    const body = p.$("#payout-notice-body").textContent!;
+    expect(body).toContain("payments@moreh-lerega.co.il");
+    expect(body).toContain("יש לך תשלום שממתין");
+    expect(body).toContain("שלום דנה,\nיש לך ₪842.50");
+
+    rows[1].click();
+    expect(p.$("#payout-notice-body").textContent).toContain("SMTP 535");
+  });
+
+  it("also tells the teacher in the app by default, with the months owed", async () => {
+    const p = await openPayouts({
+      adminSendPayoutMethodReminder: { sentAt: Date.now(), to: "dana@example.com", inApp: { inbox: true, devices: 1, devicesSent: 1 } },
+    });
+    p.button("#payouts-table tr:nth-child(1)", "✉ Email").click();
+    await p.settle();
+    expect((p.$("#payout-email-in-app") as HTMLInputElement).checked).toBe(true);
+    p.button("#payout-email-modal", "✉ Send").click();
+    await p.settle();
+    const [sent] = p.callsTo("adminSendPayoutMethodReminder");
+    expect(sent.data.notifyInApp).toBe(true);
+    expect(sent.data.months).toEqual(["2026-10", "2026-11"]);
+    expect(p.$("#toast").textContent).toContain("🔔 message sent · push to 1 device");
+  });
+
+  it("can send the email alone", async () => {
+    const p = await openPayouts({ adminSendPayoutMethodReminder: { sentAt: Date.now(), to: "dana@example.com", inApp: null } });
+    p.button("#payouts-table tr:nth-child(1)", "✉ Email").click();
+    await p.settle();
+    (p.$("#payout-email-in-app") as HTMLInputElement).checked = false;
+    p.button("#payout-email-modal", "✉ Send").click();
+    await p.settle();
+    expect(p.callsTo("adminSendPayoutMethodReminder")[0].data.notifyInApp).toBe(false);
+    expect(p.$("#toast").textContent).toBe("Email sent to dana@example.com");
+  });
+
+  it("shows in the log what reached the app", async () => {
+    const p = await openPayouts({
+      adminListPayoutNotices: { notices: [notice("n1", { inApp: { inbox: true, devices: 0, devicesSent: 0 } }), notice("n0")] },
+    });
+    const rows = p.$$("#payout-notices-table tr");
+    expect(rows[0].textContent).toContain("🔔 message sent · no device for push");
+    rows[1].click();
+    expect(p.$("#payout-notice-body").textContent).toContain("In the appnot sent");
+  });
+
+  it("says so when none were sent", async () => {
+    const p = await openPayouts();
+    expect(p.$("#payout-notices-table").textContent).toContain("No reminder emails sent yet");
+  });
+
+  it("shows the teacher's earlier reminders in the Email dialog", async () => {
+    const p = await openPayouts({
+      adminListPayoutNotices: (data: any) => ({ notices: data.teacherUid ? [notice("n1")] : [] }),
+    });
+    p.button("#payouts-table tr:nth-child(1)", "✉ Email").click();
+    await p.settle();
+    expect(p.callsTo("adminListPayoutNotices").at(-1)!.data).toEqual({ teacherUid: "t-1", limit: 50 });
+    const history = p.$("#payout-email-history");
+    expect(history.textContent).toContain("Previously sent to this teacher");
+    expect(history.textContent).toContain("dana@example.com");
+    (history.querySelector("tr") as HTMLElement).click();
+    expect(p.$("#payout-notice-modal").classList.contains("open")).toBe(true);
+  });
+
+  it("counts reminders on the row", async () => {
+    const p = await openPayouts({
+      adminTeacherPayoutScan: payoutScanResult([owedTeacher({ lastNoticeAt: Date.now() - 3 * 86400000, noticeCount: 3 })]),
+    });
+    expect(p.$("#payouts-table tr").textContent).toContain("3 reminders · last");
+  });
+
+  it("reloads the log after a failed send, which is logged too", async () => {
+    const p = await openPayouts({
+      adminSendPayoutMethodReminder: () => { throw new Error("Sending failed: SMTP 535"); },
+    });
+    p.button("#payouts-table tr:nth-child(1)", "✉ Email").click();
+    await p.settle();
+    p.button("#payout-email-modal", "✉ Send").click();
+    await p.settle();
+    expect(p.callsTo("adminListPayoutNotices").filter((c) => !c.data.teacherUid)).toHaveLength(2);
+    expect(p.$("#payout-email-modal").classList.contains("open")).toBe(true);
+  });
+});
+
+describe("Teacher Payouts — transfer summary in Hebrew", () => {
+  const bank = { type: "bank", bankCode: "12", bankName: "Bank Hapoalim", branchNumber: "532", accountNumber: "123456", accountHolderName: "נועה כהן" };
+  const scan = () => payoutScanResult([
+    owedTeacher(), // no account, ₪842.50, 263 min, Oct–Nov 2026
+    owedTeacher({
+      teacherUid: "t-2", name: "נועה כהן", email: "noa@example.com", amounts: { ILS: 12000 }, minutes: 45, lessonCount: 8,
+      months: [{ monthId: "2026-11", amounts: { ILS: 12000 }, lessonCount: 8, minutes: 45 }], payoutMethod: bank,
+    }),
+  ]);
+
+  async function openHebrewSummary() {
+    const p = await openPayouts({ adminTeacherPayoutScan: scan() });
+    p.$("#payout-summary-btn").click();
+    p.$('#payout-summary-lang [data-lang="he"]').click();
+    return p;
+  }
+
+  it("switches the view to Hebrew, right to left, with Hebrew bank names", async () => {
+    const p = await openHebrewSummary();
+    const body = p.$("#payout-summary-body");
+    expect(body.dir).toBe("rtl");
+    expect(p.$("#payout-summary-title").textContent).toBe("סיכום העברות — עד סוף נובמבר 2026");
+    expect(p.$("#payout-summary-copy").textContent).toBe("⧉ העתקה כטקסט");
+    const text = body.textContent!;
+    expect(text).toContain("מוכן להעברה");
+    expect(text).toContain("ממתין לפרטי תשלום");
+    expect(text).toContain("העברות בנקאיות");
+    expect(text).toContain("בנק הפועלים");
+    expect(text).toContain("סניף 532");
+    expect(text).toContain("חשבון 123456");
+    expect(text).toContain("בעל החשבון: נועה כהן");
+    expect(text).toContain("45 דק׳");
+    expect(text).toContain("842.50");
+    expect(text).not.toContain("Bank Hapoalim");
+    expect(p.$('#payout-summary-lang [data-lang="he"]').classList.contains("active")).toBe(true);
+  });
+
+  it("copies the text in Hebrew", async () => {
+    const p = await openHebrewSummary();
+    const text: string = p.window.payoutSummaryText();
+    expect(text.split("\n")[0]).toBe("תשלומים למורים עד סוף נובמבר 2026");
+    expect(text).toContain("מוכן להעברה:");
+    expect(text).toContain("בנק הפועלים (12) · סניף 532 · חשבון 123456 · נועה כהן — 45 דק׳");
+    expect(text).toContain("ממתין לפרטי תשלום —");
+    expect(text).toContain("- Dana Levi (dana@example.com)");
+  });
+
+  it("exports the CSV with Hebrew headers and values", async () => {
+    const p = await openHebrewSummary();
+    let csv = "";
+    let fileName = "";
+    p.window.Blob = class { constructor(parts: string[]) { csv = parts.join(""); } };
+    p.window.URL.createObjectURL = () => "blob:x";
+    p.window.URL.revokeObjectURL = () => undefined;
+    p.window.HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) { fileName = this.download; };
+    p.window.downloadPayoutSummaryCsv();
+
+    const lines = csv.replace(/^﻿/, "").split("\n");
+    expect(lines[0]).toBe("סטטוס,אמצעי תשלום,שם,מייל,בנק,קוד בנק,סניף,מספר חשבון,בעל החשבון,מייל PayPal,טלפון Bit,סכום,מטבע,דקות,שיעורים,חודשים,מזהה מורה");
+    expect(lines.find((l) => l.includes("noa@example.com"))).toContain("מוכן,בנק,נועה כהן,noa@example.com,בנק הפועלים,12,532,123456,נועה כהן,,,120.00,ILS,45,8,2026-11");
+    expect(lines.find((l) => l.includes("Dana Levi"))).toContain("ממתין לפרטים");
+    expect(fileName).toMatch(/-he\.csv$/);
+  });
+
+  it("remembers the choice, and switches back to English", async () => {
+    const p = await openHebrewSummary();
+    expect(p.window.localStorage.getItem("timAdmin.summaryLang")).toBe("he");
+    p.$('#payout-summary-lang [data-lang="en"]').click();
+    expect(p.$("#payout-summary-body").dir).toBe("ltr");
+    expect(p.$("#payout-summary-body").textContent).toContain("Bank Hapoalim");
+    expect(p.window.localStorage.getItem("timAdmin.summaryLang")).toBe("en");
+  });
+
+  it("knows every bank's Hebrew name the app offers", async () => {
+    const { ISRAELI_BANKS } = await import("../israeliBanks");
+    const p = await openPayouts();
+    const names = p.window.eval("BANK_NAMES_HE");
+    expect(names).toEqual(Object.fromEntries(ISRAELI_BANKS.map((b) => [b.code, b.nameHe])));
   });
 });

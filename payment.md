@@ -174,7 +174,108 @@ Chosen route: Google Pay API for the web with **Braintree** as the gateway
 - [ ] Revoke the LiveKit development key in `functions/.env.local` (unrelated
       to payments, still pending from earlier).
 
+## 8. Teacher payouts (admin console)
+
+The admin console (`backend/Firebase/admin.html`) asks on its sign-in card
+which Firebase project to connect to — **Staging** or **Production** — and
+shows the choice on every screen (sidebar badge, page title, coloured stripe).
+`?env=staging` or `?env=production` in the URL presets it.
+
+Its **🏦 Teacher Payouts** page scans what each teacher earned and was not
+paid, through the end of a chosen month (default: last month):
+
+- The log of payouts is the `teacherPayouts` collection, one document per
+  payout (`{uid}_{yyyy-MM}`, the last month it covers). For each teacher the
+  scan starts at the end of their latest record; with none, at account
+  creation. So on 4 December a teacher last paid through August is owed
+  September, October and November.
+- Earnings are `teacherEarnings` on completed `questions`, bucketed by UTC
+  month — the same figures as the teacher's earnings screen. Demo accounts are
+  left out unless "Include demo accounts" is ticked.
+- **Mark paid** records the date paid, the amount per currency (prefilled with
+  what is owed; a different amount asks first and is logged beside the owed
+  amount), the channel, a reference and a note.
+- **↩ Undo** on a teacher's latest record (only the latest, so no earlier
+  period is left unaccounted for) asks why: **Refund** (the money came back),
+  **Marked paid by mistake**, or **Other** with a written reason; a comment is
+  optional for the first two. The months go back to owed, the teacher's
+  "payment sent" 🔔 message is removed, and the record moves whole to
+  `teacherPayoutsUndone` with the reason, who undid it and when. The Payout
+  log keeps showing it, greyed out and marked undone with the reason.
+- Clicking a teacher lists the lessons behind the amount, by month; clicking
+  a log record lists the lessons that payment covered.
+- In a teacher's lessons, **✕ Disapprove** leaves a lesson out of the amount
+  owed — reason "Testing question" (note optional) or "Other" (reason
+  required). Kept in `lessonPayoutDisapprovals`, apart from `questions` so the
+  teacher cannot read the note. **✓ Approve** undoes it. Neither is allowed
+  once the lesson's month is paid; a payout record lists the lessons it left
+  out (`disapprovedLessonIds`).
+- **🧪 Mark demo** on a teacher's row, or in their lessons list, marks them as
+  a demo user, leaving them out of payouts and statistics. **👤 Info** opens
+  the teacher's details, which offer the same (also from the Users page).
+- A teacher's reminder goes to their **contact email** when one is set
+  (`users/{uid}.contactEmail`, server-owned), else to their sign-in address.
+  Set it in the user's details → Contact email → Edit. Setting it in the app
+  is YouTrack IT-55.
+- **💸 Transfer summary** lays out the transfers to make: per channel (bank,
+  PayPal, Bit) each teacher's transfer details, amount, minutes taught and
+  months, with a ✓ Paid button per row; and, apart, the money waiting for
+  teachers to add an account. Copy it as text or download it as CSV.
+  **English / עברית** at the top switches the summary, its copied text and
+  the CSV (headers, status, method, Hebrew bank names) to Hebrew, right to
+  left; the console remembers the choice.
+- A teacher with no bank / PayPal / Bit account can be emailed (Hebrew or
+  English template, editable) from `payments@moreh-lerega.co.il`. Every
+  attempt is logged in `teacherPayoutNotices`: teacher, to, from, subject,
+  the full message, the amount owed then, when, by which admin, and
+  `status` `sent` (with the SMTP `messageId`) or `failed` (with the error).
+  The page's **Reminder emails** table lists them and opens any message as
+  sent; the Email dialog shows what that teacher was already sent; the row
+  says how many reminders went out and when the last one did
+  (`adminListPayoutNotices`).
+  With the email, unless "Also tell them in the app" is unticked, the teacher
+  gets a 🔔 message (`incomingMessages/payout-method-reminder`, English and
+  Hebrew; a new reminder replaces the last) and a push in their app language:
+  how much is waiting, for which months, and to add a bank account, Bit or
+  PayPal in Settings → Teacher Payout Settings. Saving a payout method in the
+  app removes that message. The reminder log records what reached the app.
+
+- **The teacher sees it in the app.** `teacherEarningsSummary` returns the
+  teacher's recorded payouts (date, amount, months, where it went; never the
+  admin's note, reference or who recorded it), and each month's `paidDate`.
+  Income and Payments shows a **Payments Received** card, a **Paid on …**
+  badge on each paid month. The Next Payment card always shows the first
+  month not yet paid: November paid on 4 December moves it on to December,
+  paid 9 January (`nextUnpaidPayout`).
+- **Mark paid notifies the teacher** (the "Notify the teacher" box, on by
+  default; untick it to record an old payment quietly): a "Payment sent"
+  message in the app's 🔔 (`users/{uid}/incomingMessages/payout-{payoutId}`,
+  English and Hebrew) and a push in the language their app runs in, saying
+  the amount, the months, the date and the account it went to. Sent whatever
+  their announcements setting, as it is about their own money. Undoing the
+  payout removes the 🔔 message; a delivered push cannot be taken back.
+
+Before it works on a project:
+
+- [x] Sender: `payments@moreh-lerega.co.il` is a verified Brevo sender
+      (DKIM and DMARC on moreh-lerega.co.il) on the same account as the other
+      addresses. Nothing to configure: notices reuse the support SMTP account
+      (`SUPPORT_SMTP_*`, else `SMTP_*`) and send as
+      `Payments <payments@moreh-lerega.co.il>`. `PAYMENTS_SMTP_FROM` changes the
+      name shown; `PAYMENTS_SMTP_HOST`/`PORT`/`USER`/`PASS` would set a separate
+      account.
+- [ ] Deploy the functions, staging first:
+
+  ```bash
+  npx firebase deploy --only functions:adminTeacherPayoutScan,functions:adminRecordTeacherPayout,functions:adminListTeacherPayouts,functions:adminTeacherPayoutLessons,functions:adminSetLessonDisapproval,functions:adminDeleteTeacherPayout,functions:adminSendPayoutMethodReminder,functions:adminListPayoutNotices,functions:teacherEarningsSummary -P staging
+  ```
+
+- [ ] Signing in to the staging project needs the admin account to exist there
+      (Google sign-in) with the `admin` claim or the allowlisted address.
+
 ## Reference
+- Teacher payouts: `functions/src/teacherPayoutScan.ts` (scan rules, pure),
+  `functions/src/teacherPayouts.ts` (admin callables).
 
 - Backend: `backend/Firebase/functions/src/payments.ts` (checkouts, PayPal
   capture, wallet routing, Tranzila page), `tranzila.ts`, `paypal.ts`,

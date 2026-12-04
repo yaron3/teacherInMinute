@@ -14,6 +14,8 @@ import { repairQuestionTimes } from "./questionTimes";
 import { DEMO_USER_FIELD, inChunks, readDemoUserUids } from "./demoUsers";
 import { deleteAccountData } from "./accountDeletion";
 import { sendMail, supportSmtpConfig } from "./mailer";
+import { CONTACT_EMAIL_FIELD } from "./contactEmail";
+import { validateEmail, emailRejectionMessage } from "./emailValidation";
 import { readSupportSettings, supportCaseUrl, writeSupportSettings } from "./supportSettings";
 import { contactAttachmentPaths } from "./contactAttachments";
 import { sendAdminPush } from "./fcm";
@@ -69,7 +71,7 @@ const ADMIN_EMAIL = process.env.ADMIN_EMAIL ?? "yaronj3@gmail.com";
  * without this check anyone able to create an account with the allowlisted
  * address would have had full admin.
  */
-function assertAdmin(req: CallableRequest): void {
+export function assertAdmin(req: CallableRequest): void {
   const token = req.auth?.token;
   const emailVerified = token?.email_verified === true;
   const hasClaim = token?.admin === true;
@@ -856,12 +858,14 @@ export const adminMutateUser = onCall({ timeoutSeconds: 540 }, async (req) => {
       | "enable"
       | "goOffline"
       | "setRole"
-      | "setTeacherRate";
+      | "setTeacherRate"
+      | "setContactEmail";
     uid: string;
     delta?: number;
     role?: string;
     /** ILS per minute; null returns the teacher to the default rate. */
     ratePerMinuteIls?: number | null;
+    email?: string;
   };
 
   const { action, uid } = data;
@@ -941,6 +945,21 @@ export const adminMutateUser = onCall({ timeoutSeconds: 540 }, async (req) => {
       );
       logger.info(`[admin] set teacher rate uid=${uid} rateIls=${rate ?? "default"} by=${req.auth?.token?.email}`);
       return { success: true };
+    }
+
+    case "setContactEmail": {
+      // Empty clears it, so mail goes back to the sign-in address.
+      const raw = typeof data.email === "string" ? data.email.trim() : "";
+      if (!raw) {
+        await firestore.collection("users").doc(uid).set({ [CONTACT_EMAIL_FIELD]: FieldValue.delete() }, { merge: true });
+        logger.info(`[admin] cleared contact email uid=${uid} by=${req.auth?.token?.email}`);
+        return { success: true, contactEmail: null };
+      }
+      const check = await validateEmail(raw);
+      if (!check.valid) throw new HttpsError("invalid-argument", emailRejectionMessage(check));
+      await firestore.collection("users").doc(uid).set({ [CONTACT_EMAIL_FIELD]: check.email }, { merge: true });
+      logger.info(`[admin] set contact email uid=${uid} by=${req.auth?.token?.email}`);
+      return { success: true, contactEmail: check.email };
     }
 
     default:
@@ -2128,7 +2147,7 @@ function pushData(value: unknown): Record<string, string> {
 /** Every push token a user's devices registered: the latest one at
  *  `users/{uid}/fcmToken`, and one per device under `devices/` — a user signed
  *  in on a phone and a tablet has two. */
-async function pushTokensOf(uid: string): Promise<string[]> {
+export async function pushTokensOf(uid: string): Promise<string[]> {
   const [latest, devices] = await Promise.all([
     db.ref(`users/${uid}/fcmToken`).get(),
     db.ref(`users/${uid}/devices`).get(),

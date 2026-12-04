@@ -67,6 +67,18 @@ export {
   verifyPayPalPayoutAccount,
 } from "./earnings";
 
+// Admin console: unpaid teacher earnings, the payout log, payout-account reminders
+export {
+  adminTeacherPayoutScan,
+  adminRecordTeacherPayout,
+  adminListTeacherPayouts,
+  adminTeacherPayoutLessons,
+  adminSetLessonDisapproval,
+  adminDeleteTeacherPayout,
+  adminSendPayoutMethodReminder,
+  adminListPayoutNotices,
+} from "./teacherPayouts";
+
 // Welcome reward for a verified email, once per real mailbox
 export { claimEmailReward } from "./emailRewards";
 // Welcome minutes as soon as a student has an account, verified or not

@@ -6,7 +6,7 @@ import { Timestamp } from "firebase-admin/firestore";
 
 import { QuestionDoc } from "./types";
 import { DEFAULT_CURRENCY } from "./pricing";
-import { monthKey, nextPayoutFor } from "./payoutSchedule";
+import { monthKey, nextUnpaidPayout } from "./payoutSchedule";
 import {
   PayoutMethod,
   PayoutMethodValidationError,
@@ -18,6 +18,13 @@ import { ISRAELI_BANKS } from "./israeliBanks";
 import { lookupPayPalAccountEmail, BraintreeNotConfiguredError } from "./braintree";
 import { validateEmail, emailRejectionMessage } from "./emailValidation";
 import { requiresOwnershipVerification } from "./emailOwnership";
+import { INBOX_COLLECTION, PAYOUT_METHOD_REMINDER_INBOX_ID } from "./inboxMessages";
+import {
+  TEACHER_PAYOUTS_COLLECTION,
+  TeacherVisiblePayout,
+  payoutForMonth,
+  teacherVisiblePayouts,
+} from "./teacherPayoutScan";
 
 const firestore = admin.firestore();
 
@@ -324,23 +331,35 @@ export const teacherEarningsSummary = onCall(async (req) => {
   const { months, totalEarningsCents, currency, byMonth, lessons, firstLessonAt } =
     summarizeCompletedQuestions(questions, now);
 
-  const { periodMonthId, payoutDate } = nextPayoutFor(now);
-  const pendingAmountCents = byMonth.get(periodMonthId)?.earningsCents ?? 0;
-
   // Where the money goes — the app shows it so the teacher can confirm it, and
-  // offers an edit form backed by updateTeacherPayoutMethod below.
-  const userSnap = await firestore.collection("users").doc(uid).get();
+  // offers an edit form backed by updateTeacherPayoutMethod below. Alongside,
+  // the payouts an admin recorded (adminRecordTeacherPayout), so the teacher
+  // sees what was paid and when.
+  const [userSnap, payoutSnap] = await Promise.all([
+    firestore.collection("users").doc(uid).get(),
+    firestore.collection(TEACHER_PAYOUTS_COLLECTION).where("teacherUid", "==", uid).get(),
+  ]);
+  const payouts: TeacherVisiblePayout[] = teacherVisiblePayouts(
+    payoutSnap.docs.map((doc) => ({ ...doc.data(), id: doc.id }))
+  );
+  const paidDateOf = (monthId: string) => payoutForMonth(monthId, payouts)?.paidDate ?? "";
+
+  // The next payout not yet made: once a month is paid it moves on to the
+  // next. `payouts` is newest first, so its head is the last month paid.
+  const { periodMonthId, payoutDate } = nextUnpaidPayout(now, payouts[0]?.throughMonth);
+  const pendingAmountCents = byMonth.get(periodMonthId)?.earningsCents ?? 0;
   const user = userSnap.data() ?? {};
   const payoutMethod = (user.payoutMethod ?? null) as PayoutMethod | null;
 
   logger.info(
-    `[earnings] teacherEarningsSummary uid=${uid} scanned=${snap.size} counted=${lessons.length} months=${months.length} totalCents=${totalEarningsCents} since=${firstLessonAt} payoutPeriod=${periodMonthId} payoutDate=${payoutDate}`
+    `[earnings] teacherEarningsSummary uid=${uid} scanned=${snap.size} counted=${lessons.length} months=${months.length} totalCents=${totalEarningsCents} since=${firstLessonAt} payoutPeriod=${periodMonthId} payoutDate=${payoutDate} payouts=${payouts.length}`
   );
 
   return {
     currency: currency || DEFAULT_CURRENCY,
     totalEarningsCents,
-    months,
+    // Each month says the day it was paid, or "" while it is unpaid.
+    months: months.map((month) => ({ ...month, paidDate: paidDateOf(month.id) })),
     // The same lessons the totals above were computed from, so the teacher's
     // history list cannot show a different set from the earnings screen.
     lessons,
@@ -350,6 +369,8 @@ export const teacherEarningsSummary = onCall(async (req) => {
       payoutDate,
       periodMonthId,
     },
+    // Newest first.
+    payouts,
     payoutMethod,
     payoutMethodSummary: payoutMethod ? payoutMethodSummary(payoutMethod) : "",
     // Sent alongside so the app's bank picker always offers exactly the banks
@@ -362,6 +383,18 @@ export const teacherEarningsSummary = onCall(async (req) => {
 });
 
 // ─── updateTeacherPayoutMethod ───────────────────────────────────────────────
+
+/** Once a payout method is saved, the bell's "add your payout details"
+ *  reminder (adminSendPayoutMethodReminder) is answered, so it goes. */
+async function clearPayoutMethodReminder(uid: string): Promise<void> {
+  await firestore
+    .collection("users")
+    .doc(uid)
+    .collection(INBOX_COLLECTION)
+    .doc(PAYOUT_METHOD_REMINDER_INBOX_ID)
+    .delete()
+    .catch((err) => logger.error(`[earnings] clearing the payout reminder for ${uid} failed`, err));
+}
 
 /** Sets where the teacher's monthly payout is sent. Validates per method type
  *  (see ./payoutMethod) and replaces the stored method outright, so switching
@@ -413,6 +446,8 @@ export const updateTeacherPayoutMethod = onCall(async (req) => {
 
   logger.info(`[earnings] payout method updated uid=${uid} type=${method.type}`);
 
+  await clearPayoutMethodReminder(uid);
+
   return { payoutMethod: method, payoutMethodSummary: payoutMethodSummary(method) };
 });
 
@@ -453,6 +488,7 @@ export const verifyPayPalPayoutAccount = onCall(async (req) => {
     // into the old map, leaving a bank account behind after a switch to Bit.
     { mergeFields: ["payoutMethod"] }
   );
+  await clearPayoutMethodReminder(uid);
 
   logger.info(`[earnings] PayPal payout account verified uid=${uid}`);
 

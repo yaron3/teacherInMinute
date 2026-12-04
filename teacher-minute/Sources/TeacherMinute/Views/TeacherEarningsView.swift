@@ -3,7 +3,8 @@
 //  teacher-minute
 //
 //  The teacher's income and payments, on the brand's tab screen: this month
-//  and all time, the next payment, where payouts go, and each month's lessons.
+//  and all time, the next payment, the payments already sent, where payouts
+//  go, and each month's lessons.
 //
 
 import SwiftUI
@@ -71,6 +72,9 @@ struct TeacherEarningsView: View {
             summaryCards
             if viewModel.hasPendingPayment {
                 nextPaymentCard
+            }
+            if viewModel.hasPayouts {
+                paymentsReceivedCard
             }
 			payoutNote
             payoutMethodCard
@@ -238,6 +242,58 @@ struct TeacherEarningsView: View {
         }
     }
 
+    // MARK: - Payments Received
+
+    var paymentsReceivedCard: some View {
+        FlatCard {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(viewModel.paymentsReceivedTitle)
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(theme.onDarkFill)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                BrandRule()
+
+                VStack(spacing: 0) {
+                    ForEach(viewModel.payouts) { payout in
+                        payoutRow(payout)
+                        if let lastId = viewModel.payouts.last?.id, lastId != payout.id {
+                            BrandRule()
+                        }
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("earnings_payments_received")
+    }
+
+    func payoutRow(_ payout: PayoutRecordSummary) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            FlatIconTile(systemName: payout.methodIcon, size: 36)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(payout.amountText)
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(theme.onDarkFill)
+                Text(viewModel.paidOnText(payout.paidDateText))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.brandSuccess)
+                if !payout.monthsText.isEmpty {
+                    Text(viewModel.paymentForMonthsText(payout.monthsText))
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.brandSecondaryText)
+                }
+                if !payout.methodText.isEmpty {
+                    Text(payout.methodText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.brandSecondaryText)
+                        .lineLimit(1)
+                }
+            }
+            Spacer()
+        }
+        .padding(.vertical, 8)
+    }
+
     func paymentRow(icon: String, value: String) -> some View {
         HStack(spacing: 10) {
             Text(value)
@@ -291,6 +347,15 @@ struct TeacherEarningsView: View {
                             .padding(.vertical, 3)
                             .background(theme.brandSuccess)
                             .clipShape(Capsule())
+                    } else if let paidDate = month.paidDateText {
+                        Text(viewModel.paidOnText(paidDate))
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(theme.onBrandAction)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(theme.brandSuccess)
+                            .clipShape(Capsule())
+                            .accessibilityIdentifier("earnings_month_paid")
                     }
                     Spacer()
                     Text(month.displayName)
