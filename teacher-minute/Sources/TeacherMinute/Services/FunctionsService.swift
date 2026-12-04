@@ -289,6 +289,9 @@ struct EarningsMonth {
   let lessonCount: Int
   let isCurrentMonth: Bool
   let weeks: [EarningsWeek]
+  /// The day this month's earnings were paid out, "yyyy-MM-dd", or empty
+  /// while they are unpaid.
+  let paidDate: String
 }
 
 /// The pending payout: a month's earnings, paid on the 9th of the month after
@@ -299,6 +302,25 @@ struct EarningsNextPayment {
   let payoutDate: String
   /// "yyyy-MM" of the earnings period this payout covers.
   let periodMonthId: String
+  /// The day that month was paid, "yyyy-MM-dd", once it has been; empty
+  /// until then.
+  let paidDate: String
+}
+
+/// A payout an admin recorded as sent to the teacher (the admin console's
+/// "Mark paid"), as the backend shares it with the teacher.
+struct EarningsPayout {
+  let id: String
+  /// The day the money was sent, "yyyy-MM-dd".
+  let paidDate: String
+  /// Minor units per currency code — normally a single currency.
+  let amounts: [String: Int]
+  /// "yyyy-MM" months the payout covered, oldest first.
+  let months: [String]
+  /// "bank", "bit", "paypal" or "other".
+  let paidVia: String
+  /// Masked destination, as it was when the payout was recorded.
+  let payoutMethodSummary: String
 }
 
 struct TeacherEarningsSummaryResult {
@@ -315,6 +337,8 @@ struct TeacherEarningsSummaryResult {
   /// period it covers. `nil` when there are no lessons yet.
   let firstLessonAt: Date?
   let nextPayment: EarningsNextPayment?
+  /// Payouts already sent, newest first.
+  let payouts: [EarningsPayout]
   /// Where the payout is sent, or `nil` if the teacher has not set one up.
   let payoutMethod: TeacherPayoutMethod?
   /// Short, non-sensitive description of the destination — a bank account is
@@ -789,7 +813,8 @@ final class FunctionsService {
         minutesCount: Self.intValue(row["minutesCount"]) ?? 0,
         lessonCount: Self.intValue(row["lessonCount"]) ?? 0,
         isCurrentMonth: row["isCurrentMonth"] as? Bool ?? false,
-        weeks: weeks
+        weeks: weeks,
+        paidDate: row["paidDate"] as? String ?? ""
       )
     }
 
@@ -799,7 +824,26 @@ final class FunctionsService {
       nextPayment = EarningsNextPayment(
         amountCents: Self.intValue(payment["amountCents"]) ?? 0,
         payoutDate: payoutDate,
-        periodMonthId: payment["periodMonthId"] as? String ?? ""
+        periodMonthId: payment["periodMonthId"] as? String ?? "",
+        paidDate: payment["paidDate"] as? String ?? ""
+      )
+    }
+
+    let payoutRows = result["payouts"] as? [[String: Any]] ?? []
+    let payouts: [EarningsPayout] = payoutRows.compactMap { row in
+      guard let id = row["id"] as? String, let paidDate = row["paidDate"] as? String, !paidDate.isEmpty
+      else { return nil }
+      var amounts: [String: Int] = [:]
+      for (currency, value) in row["amounts"] as? [String: Any] ?? [:] {
+        if let cents = Self.intValue(value), cents > 0 { amounts[currency] = cents }
+      }
+      return EarningsPayout(
+        id: id,
+        paidDate: paidDate,
+        amounts: amounts,
+        months: row["months"] as? [String] ?? [],
+        paidVia: row["paidVia"] as? String ?? "",
+        payoutMethodSummary: row["payoutMethodSummary"] as? String ?? ""
       )
     }
 
@@ -853,6 +897,7 @@ final class FunctionsService {
       lessons: lessons,
       firstLessonAt: Self.isoDate(result["firstLessonAt"]),
       nextPayment: nextPayment,
+      payouts: payouts,
       payoutMethod: payoutMethod,
       payoutMethodSummary: result["payoutMethodSummary"] as? String ?? "",
       banks: banks,

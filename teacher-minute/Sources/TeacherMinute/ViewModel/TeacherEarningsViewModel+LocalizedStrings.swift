@@ -18,6 +18,20 @@ extension TeacherEarningsViewModel {
     var minutesUnitLabel: String { LocalizationSupport.localized("min") }
     var lessonsLabel: String { LocalizationSupport.localized("Lessons") }
 
+    // MARK: Payments sent
+    var paymentsReceivedTitle: String { LocalizationSupport.localized("Payments Received") }
+
+    /// "Paid on 9 Dec 2026" — on the next-payment card, a paid month and each
+    /// payment received.
+    func paidOnText(_ date: String) -> String {
+        String(format: LocalizationSupport.localized("Paid on %@"), date)
+    }
+
+    /// The months a payment covered, e.g. "For October 2026, November 2026".
+    func paymentForMonthsText(_ months: String) -> String {
+        String(format: LocalizationSupport.localized("For %@"), months)
+    }
+
     /// A month's one-line summary, e.g. "120 min · 8 Lessons".
     func monthSummaryText(minutes: Int, lessons: Int) -> String {
         "\(minutes) \(minutesUnitLabel) · \(lessons) \(lessonsLabel)"

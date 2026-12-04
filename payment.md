@@ -228,6 +228,13 @@ paid, through the end of a chosen month (default: last month):
   says how many reminders went out and when the last one did
   (`adminListPayoutNotices`).
 
+- **The teacher sees it in the app.** `teacherEarningsSummary` returns the
+  teacher's recorded payouts (date, amount, months, where it went; never the
+  admin's note, reference or who recorded it), and each month's `paidDate`.
+  Income and Payments shows a **Payments Received** card, a **Paid on …**
+  badge on each paid month, and the Next Payment card says **Paid on …** once
+  its month is paid.
+
 Before it works on a project:
 
 - [x] Sender: `payments@moreh-lerega.co.il` is a verified Brevo sender
@@ -240,7 +247,7 @@ Before it works on a project:
 - [ ] Deploy the functions, staging first:
 
   ```bash
-  npx firebase deploy --only functions:adminTeacherPayoutScan,functions:adminRecordTeacherPayout,functions:adminListTeacherPayouts,functions:adminTeacherPayoutLessons,functions:adminSetLessonDisapproval,functions:adminDeleteTeacherPayout,functions:adminSendPayoutMethodReminder,functions:adminListPayoutNotices -P staging
+  npx firebase deploy --only functions:adminTeacherPayoutScan,functions:adminRecordTeacherPayout,functions:adminListTeacherPayouts,functions:adminTeacherPayoutLessons,functions:adminSetLessonDisapproval,functions:adminDeleteTeacherPayout,functions:adminSendPayoutMethodReminder,functions:adminListPayoutNotices,functions:teacherEarningsSummary -P staging
   ```
 
 - [ ] Signing in to the staging project needs the admin account to exist there

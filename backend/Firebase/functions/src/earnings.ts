@@ -18,6 +18,12 @@ import { ISRAELI_BANKS } from "./israeliBanks";
 import { lookupPayPalAccountEmail, BraintreeNotConfiguredError } from "./braintree";
 import { validateEmail, emailRejectionMessage } from "./emailValidation";
 import { requiresOwnershipVerification } from "./emailOwnership";
+import {
+  TEACHER_PAYOUTS_COLLECTION,
+  TeacherVisiblePayout,
+  payoutForMonth,
+  teacherVisiblePayouts,
+} from "./teacherPayoutScan";
 
 const firestore = admin.firestore();
 
@@ -328,19 +334,29 @@ export const teacherEarningsSummary = onCall(async (req) => {
   const pendingAmountCents = byMonth.get(periodMonthId)?.earningsCents ?? 0;
 
   // Where the money goes — the app shows it so the teacher can confirm it, and
-  // offers an edit form backed by updateTeacherPayoutMethod below.
-  const userSnap = await firestore.collection("users").doc(uid).get();
+  // offers an edit form backed by updateTeacherPayoutMethod below. Alongside,
+  // the payouts an admin recorded (adminRecordTeacherPayout), so the teacher
+  // sees what was paid and when.
+  const [userSnap, payoutSnap] = await Promise.all([
+    firestore.collection("users").doc(uid).get(),
+    firestore.collection(TEACHER_PAYOUTS_COLLECTION).where("teacherUid", "==", uid).get(),
+  ]);
+  const payouts: TeacherVisiblePayout[] = teacherVisiblePayouts(
+    payoutSnap.docs.map((doc) => ({ ...doc.data(), id: doc.id }))
+  );
+  const paidDateOf = (monthId: string) => payoutForMonth(monthId, payouts)?.paidDate ?? "";
   const user = userSnap.data() ?? {};
   const payoutMethod = (user.payoutMethod ?? null) as PayoutMethod | null;
 
   logger.info(
-    `[earnings] teacherEarningsSummary uid=${uid} scanned=${snap.size} counted=${lessons.length} months=${months.length} totalCents=${totalEarningsCents} since=${firstLessonAt} payoutPeriod=${periodMonthId} payoutDate=${payoutDate}`
+    `[earnings] teacherEarningsSummary uid=${uid} scanned=${snap.size} counted=${lessons.length} months=${months.length} totalCents=${totalEarningsCents} since=${firstLessonAt} payoutPeriod=${periodMonthId} payoutDate=${payoutDate} payouts=${payouts.length}`
   );
 
   return {
     currency: currency || DEFAULT_CURRENCY,
     totalEarningsCents,
-    months,
+    // Each month says the day it was paid, or "" while it is unpaid.
+    months: months.map((month) => ({ ...month, paidDate: paidDateOf(month.id) })),
     // The same lessons the totals above were computed from, so the teacher's
     // history list cannot show a different set from the earnings screen.
     lessons,
@@ -349,7 +365,11 @@ export const teacherEarningsSummary = onCall(async (req) => {
       amountCents: pendingAmountCents,
       payoutDate,
       periodMonthId,
+      // Set once that month has been paid, so the card says so.
+      paidDate: paidDateOf(periodMonthId),
     },
+    // Newest first.
+    payouts,
     payoutMethod,
     payoutMethodSummary: payoutMethod ? payoutMethodSummary(payoutMethod) : "",
     // Sent alongside so the app's bank picker always offers exactly the banks

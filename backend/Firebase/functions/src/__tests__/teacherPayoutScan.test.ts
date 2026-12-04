@@ -10,6 +10,8 @@ import {
   parsePaidAmounts,
   parsePaidDate,
   parsePaidVia,
+  payoutForMonth,
+  teacherVisiblePayouts,
   payoutPeriodEnd,
   previousMonthId,
   summarizeUnpaidEarnings,
@@ -268,5 +270,49 @@ describe("lesson disapproval", () => {
     expect(isInPaidPeriod(DEC_1_MS - 1, last)).toBe(true);
     expect(isInPaidPeriod(DEC_1_MS, last)).toBe(false);
     expect(isInPaidPeriod(0, null)).toBe(false);
+  });
+});
+
+describe("what the teacher sees of their payouts", () => {
+  const doc = (id: string, throughMonth: string, overrides: Record<string, unknown> = {}) => ({
+    id, teacherUid: "t-1", throughMonth, months: [throughMonth], paidDate: "2026-11-09",
+    paidAt: { toMillis: () => Date.UTC(2026, 10, 9, 12) }, amounts: { ILS: 84250 }, paidVia: "bank",
+    payoutMethodSummary: "Bank Hapoalim ••••3456", note: "internal", reference: "REF-1", recordedBy: "admin@x",
+    computedAmounts: { ILS: 90000 }, ...overrides,
+  });
+
+  it("keeps only what the teacher may see, newest first", () => {
+    const rows = teacherVisiblePayouts([
+      doc("t-1_2026-09", "2026-09", { paidDate: "2026-10-09", months: ["2026-08", "2026-09"] }),
+      doc("t-1_2026-10", "2026-10"),
+    ]);
+    expect(rows.map((r) => r.id)).toEqual(["t-1_2026-10", "t-1_2026-09"]);
+    expect(rows[0]).toEqual({
+      id: "t-1_2026-10", paidDate: "2026-11-09", amounts: { ILS: 84250 }, months: ["2026-10"],
+      throughMonth: "2026-10", paidVia: "bank", payoutMethodSummary: "Bank Hapoalim ••••3456",
+    });
+    expect(rows[1].months).toEqual(["2026-08", "2026-09"]);
+  });
+
+  it("falls back on paidAt for the date and on the last month for the months, and skips broken records", () => {
+    const rows = teacherVisiblePayouts([
+      doc("a", "2026-10", { paidDate: undefined, months: [], amounts: { ILS: "500", usd: 3, EUR: -1 } }),
+      doc("b", "bad"),
+      doc("c", "2026-09", { paidDate: undefined, paidAt: undefined }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: "a", paidDate: "2026-11-09", months: ["2026-10"], amounts: { ILS: 500 } });
+  });
+
+  it("finds the payout that paid a month, including a month without lessons", () => {
+    const payouts = teacherVisiblePayouts([
+      doc("p1", "2026-08", { months: ["2026-06", "2026-08"], paidDate: "2026-09-09" }),
+      doc("p2", "2026-10", { months: ["2026-10"], paidDate: "2026-11-09" }),
+    ]);
+    expect(payoutForMonth("2026-06", payouts)?.id).toBe("p1");
+    expect(payoutForMonth("2026-07", payouts)?.id).toBe("p1"); // no lessons, still covered
+    expect(payoutForMonth("2026-09", payouts)?.id).toBe("p2");
+    expect(payoutForMonth("2026-11", payouts)).toBeUndefined();
+    expect(payoutForMonth("2026-01", [])).toBeUndefined();
   });
 });

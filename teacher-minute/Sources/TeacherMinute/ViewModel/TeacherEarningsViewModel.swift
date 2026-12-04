@@ -25,6 +25,9 @@ struct MonthSummary: Identifiable {
     let minutesCount: Int
     let lessonCount: Int
     let isCurrentMonth: Bool
+    /// When the month was paid out, in the viewer's date format; `nil` while
+    /// it is unpaid.
+    let paidDateText: String?
     let weeklyBreakdown: [WeekSummary]
 
     /// Month name alone, for the month picker chips.
@@ -38,6 +41,18 @@ struct MonthSummary: Identifiable {
         guard isCurrentMonth else { return monthYear }
         return String(format: LocalizationSupport.localized("%@ (current)"), monthYear)
     }
+}
+
+/// A payout already sent to the teacher, ready to display.
+struct PayoutRecordSummary: Identifiable {
+    let id: String
+    let amountText: String
+    let paidDateText: String
+    /// The months it paid for, e.g. "October 2026, November 2026".
+    let monthsText: String
+    let methodIcon: String
+    /// Where it went — the masked destination, or the method's name.
+    let methodText: String
 }
 
 struct WeekSummary: Identifiable {
@@ -79,6 +94,16 @@ final class TeacherEarningsViewModel {
     /// 9 April). `nil` until the summary loads.
     var nextPaymentCents: Int = 0
     var nextPaymentDate: String = ""
+    /// When the next payment's month was paid, once it has been — the card
+    /// then says so instead of promising a date. Empty until then.
+    var nextPaymentPaidDate: String = ""
+
+    var isNextPaymentPaid: Bool { !nextPaymentPaidDate.isEmpty }
+
+    /// Payouts already sent, newest first, recorded in the admin console.
+    var payouts: [PayoutRecordSummary] = []
+
+    var hasPayouts: Bool { !payouts.isEmpty }
 
     // MARK: - Payout method
 
@@ -316,6 +341,7 @@ final class TeacherEarningsViewModel {
                 minutesCount: month.minutesCount,
                 lessonCount: month.lessonCount,
                 isCurrentMonth: month.isCurrentMonth,
+                paidDateText: month.paidDate.isEmpty ? nil : Self.payoutDateText(month.paidDate),
                 weeklyBreakdown: month.weeks.map { week in
                     WeekSummary(
                         id: "week-\(week.index)",
@@ -336,9 +362,23 @@ final class TeacherEarningsViewModel {
         if let payment = summary.nextPayment {
             nextPaymentCents = payment.amountCents
             nextPaymentDate = Self.payoutDateText(payment.payoutDate)
+            nextPaymentPaidDate = payment.paidDate.isEmpty ? "" : Self.payoutDateText(payment.paidDate)
         } else {
             nextPaymentCents = 0
             nextPaymentDate = ""
+            nextPaymentPaidDate = ""
+        }
+
+        payouts = summary.payouts.map { payout in
+            let method = PayoutMethodType(rawValue: payout.paidVia)
+            return PayoutRecordSummary(
+                id: payout.id,
+                amountText: Self.amountsText(payout.amounts, fallbackCurrency: summary.currency),
+                paidDateText: Self.payoutDateText(payout.paidDate),
+                monthsText: Self.payoutMonthsText(payout.months),
+                methodIcon: method?.systemImage ?? "banknote",
+                methodText: payout.payoutMethodSummary.isEmpty ? (method?.displayName ?? "") : payout.payoutMethodSummary
+            )
         }
 
         payoutMethod = summary.payoutMethod
@@ -488,6 +528,31 @@ final class TeacherEarningsViewModel {
             payoutMethodErrorMessage = LocalizationSupport.localized("Could not confirm your PayPal account. Please try again.")
             logger.error("[Earnings] PayPal payout connect failed: \(error.localizedDescription)")
         }
+    }
+
+    /// Money per currency, never added across currencies: "₪842.50", or
+    /// "₪120 + $15" in the rare payout that held two.
+    private static func amountsText(_ amounts: [String: Int], fallbackCurrency: String) -> String {
+        guard !amounts.isEmpty else {
+            return LessonFormatting.currencyText(cents: 0, currencyCode: fallbackCurrency)
+        }
+        return amounts.keys.sorted()
+            .map { LessonFormatting.currencyText(cents: amounts[$0] ?? 0, currencyCode: $0) }
+            .joined(separator: " + ")
+    }
+
+    /// "October 2026", "October 2026, November 2026", or for a long stretch
+    /// "June 2026 – November 2026".
+    private static func payoutMonthsText(_ monthIds: [String]) -> String {
+        let names: [String] = monthIds.compactMap { id in
+            let parts = id.split(separator: "-")
+            guard parts.count == 2, let year = Int(parts[0]), let month = Int(parts[1]) else { return nil }
+            return LessonFormatting.monthYearText(year: year, month: month)
+        }
+        guard names.count > 3, let first = names.first, let last = names.last else {
+            return names.joined(separator: ", ")
+        }
+        return "\(first) – \(last)"
     }
 
     /// The backend sends the payout day as "yyyy-MM-dd"; show it the way the

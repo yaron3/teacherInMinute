@@ -390,3 +390,81 @@ export function parsePaidVia(input: unknown): PayoutPaidVia {
   if ((PAYOUT_PAID_VIA as readonly string[]).includes(value)) return value as PayoutPaidVia;
   throw new PayoutInputError("Choose how the payout was sent");
 }
+
+// ─── What the teacher sees of their payouts ──────────────────────────────────
+
+/** A recorded payout as the teacher's own app shows it: when, how much, for
+ *  which months, and where it went. The admin's note and reference, who
+ *  recorded it, and the amount the scan computed stay in the console. */
+export interface TeacherVisiblePayout {
+  id: string;
+  /** "yyyy-MM-dd", the day the money was sent. */
+  paidDate: string;
+  /** Minor units per currency. */
+  amounts: Amounts;
+  /** "yyyy-MM" months the payout covered, oldest first. */
+  months: string[];
+  /** The last month covered, "yyyy-MM". */
+  throughMonth: string;
+  paidVia: string;
+  /** Masked destination, as stored when the payout was recorded. */
+  payoutMethodSummary: string;
+}
+
+function str(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/** Payout log documents → the teacher's view of them, newest first. */
+export function teacherVisiblePayouts(docs: Array<Record<string, unknown> & { id: string }>): TeacherVisiblePayout[] {
+  const rows: Array<TeacherVisiblePayout & { sortMs: number }> = [];
+  for (const doc of docs) {
+    const throughMonth = str(doc.throughMonth);
+    if (!/^\d{4}-\d{2}$/.test(throughMonth)) continue;
+    const paidAtMs = anyDateToMs(doc.paidAt);
+    const paidDate = /^\d{4}-\d{2}-\d{2}$/.test(str(doc.paidDate))
+      ? str(doc.paidDate)
+      : paidAtMs !== null
+        ? new Date(paidAtMs).toISOString().slice(0, 10)
+        : "";
+    if (!paidDate) continue;
+
+    const amounts: Amounts = {};
+    const raw = doc.amounts && typeof doc.amounts === "object" ? (doc.amounts as Record<string, unknown>) : {};
+    for (const [currency, cents] of Object.entries(raw)) {
+      const value = Math.round(Number(cents));
+      if (/^[A-Z]{3}$/.test(currency) && Number.isFinite(value) && value > 0) amounts[currency] = value;
+    }
+    const months = Array.isArray(doc.months)
+      ? doc.months.filter((m): m is string => typeof m === "string" && /^\d{4}-\d{2}$/.test(m)).sort()
+      : [];
+
+    rows.push({
+      id: doc.id,
+      paidDate,
+      amounts,
+      months: months.length ? months : [throughMonth],
+      throughMonth,
+      paidVia: str(doc.paidVia),
+      payoutMethodSummary: str(doc.payoutMethodSummary),
+      sortMs: paidAtMs ?? Date.parse(`${paidDate}T12:00:00Z`),
+    });
+  }
+  return rows
+    .sort((a, b) => b.throughMonth.localeCompare(a.throughMonth) || b.sortMs - a.sortMs)
+    .map(({ sortMs: _sortMs, ...row }) => row);
+}
+
+/**
+ * The payout that paid for a month, or undefined while it is unpaid. Payout
+ * periods follow each other with no gap, and the first starts at the account's
+ * creation, so a month is paid by the earliest payout running through it or
+ * later — even when that payout's month list skips it for having no lessons.
+ */
+export function payoutForMonth(monthId: string, payouts: TeacherVisiblePayout[]): TeacherVisiblePayout | undefined {
+  let match: TeacherVisiblePayout | undefined;
+  for (const payout of payouts) {
+    if (payout.throughMonth >= monthId && (!match || payout.throughMonth < match.throughMonth)) match = payout;
+  }
+  return match;
+}

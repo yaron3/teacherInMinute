@@ -15261,6 +15261,48 @@
       },
       "valueType": "STRING"
     },
+    "payments_received": {
+      "defaultValue": {
+        "value": "Payments Received"
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "תשלומים שהתקבלו"
+        },
+        "HebrewApp": {
+          "value": "תשלומים שהתקבלו"
+        }
+      },
+      "valueType": "STRING"
+    },
+    "earnings_paid_on": {
+      "defaultValue": {
+        "value": "Paid on %@"
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "שולם ב-%@"
+        },
+        "HebrewApp": {
+          "value": "שולם ב-%@"
+        }
+      },
+      "valueType": "STRING"
+    },
+    "earnings_paid_for_months": {
+      "defaultValue": {
+        "value": "For %@"
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "עבור %@"
+        },
+        "HebrewApp": {
+          "value": "עבור %@"
+        }
+      },
+      "valueType": "STRING"
+    },
     "fmt_d_slash_d": {
       "defaultValue": {
         "value": "%1$d/%2$d"

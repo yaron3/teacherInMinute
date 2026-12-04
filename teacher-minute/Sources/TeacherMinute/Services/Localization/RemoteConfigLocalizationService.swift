@@ -140,6 +140,11 @@ struct RemoteConfigLocalizationService: LocalizationServiceProtocol {
         "%@%d%% vs last week": "%@%d%% מהשבוע שעבר",
         "Updating\u{2026}": "מתעדכן\u{2026}",
         "Since %@": "החל מ-%@",
+        // Payments the teacher has received. Remote Config carries these too;
+        // the fallback covers the time before it deploys.
+        "Payments Received": "תשלומים שהתקבלו",
+        "Paid on %@": "שולם ב-%@",
+        "For %@": "עבור %@",
         // Onboarding copy that names the app; `%@` is `AuthRole.appName`.
         "Log in to %@ to continue your journey.": "התחבר ל־%@ כדי להמשיך את הדרך שלך.",
         "Tell us a bit about yourself to get started with\n%@.": "ספר לנו קצת על עצמך כדי להתחיל עם\n%@.",
@@ -1337,6 +1342,10 @@ enum LocalizationKey {
         "The student will watch and listen — only your camera and microphone are on.": "media_request_outcome_teacher_only_video",
         "The student declined audio.": "media_request_outcome_declined_audio",
         "The student declined video.": "media_request_outcome_declined_video",
+        // Payments the teacher has received (Income and Payments). Their
+        // generated keys, `paid` and `for`, are too general to keep.
+        "Paid on %@": "earnings_paid_on",
+        "For %@": "earnings_paid_for_months",
     ]
 
     /// Deterministic three-word snake-case slug for any source string that
