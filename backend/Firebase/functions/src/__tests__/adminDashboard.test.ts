@@ -1786,7 +1786,7 @@ describe("Teacher Payouts — disapproving a lesson", () => {
     expect(p.callsTo("adminSetLessonDisapproval")[0].data).toMatchObject({ reason: "other", note: "Duplicate of an earlier lesson" });
   });
 
-  it("lists a disapproved lesson with its reason, out of the totals, and can pay it again", async () => {
+  it("lists a disapproved lesson with its reason, out of the totals, and can approve it again", async () => {
     const held = lesson("q2", { studentName: "Maya", earningsCents: 3000, disapproval: { reason: "other", note: "Duplicate", by: "a@x", at: 1 } });
     const p = await openLessons(owedLessons([lesson("q1"), held]));
     const body = p.$("#payout-lessons-body").textContent!;
@@ -1797,7 +1797,7 @@ describe("Teacher Payouts — disapproving a lesson", () => {
     expect(body).toContain("Duplicate");
     expect(p.$("#payout-lessons-body tr.lesson-disapproved")).not.toBeNull();
 
-    p.button("#payout-lessons-body tr.lesson-disapproved", "↺ Pay again").click();
+    p.button("#payout-lessons-body tr.lesson-disapproved", "✓ Approve").click();
     await p.settle();
     expect(p.callsTo("adminSetLessonDisapproval")[0].data).toEqual({ questionId: "q2", disapproved: false });
   });
@@ -1805,5 +1805,45 @@ describe("Teacher Payouts — disapproving a lesson", () => {
   it("offers no changes for lessons a recorded payout covered", async () => {
     const p = await openLessons(owedLessons([lesson("q1")], false));
     expect(p.$("#payout-lessons-body").textContent).not.toContain("Disapprove");
+  });
+});
+
+describe("Teacher Payouts — marking a teacher as demo", () => {
+  it("marks a teacher as demo straight from their row, and scans again", async () => {
+    const p = await openPayouts({ adminSetDemoUsers: { updated: 1 } });
+    p.button("#payouts-table tr:nth-child(1)", "🧪 Mark demo").click();
+    await p.settle(); await p.settle();
+    expect(p.confirm).toHaveBeenCalled();
+    expect(p.callsTo("adminSetDemoUsers")[0].data).toEqual({ uids: ["t-1"], isDemo: true });
+    expect(p.callsTo("adminTeacherPayoutLessons")).toHaveLength(0);
+    expect(p.callsTo("adminTeacherPayoutScan")).toHaveLength(2);
+  });
+
+  it("offers Unmark demo for a teacher already marked", async () => {
+    const p = await openPayouts({ adminTeacherPayoutScan: payoutScanResult([owedTeacher({ isDemoUser: true })]), adminSetDemoUsers: { updated: 1 } });
+    p.button("#payouts-table tr:nth-child(1)", "Unmark demo").click();
+    await p.settle();
+    expect(p.callsTo("adminSetDemoUsers")[0].data).toEqual({ uids: ["t-1"], isDemo: false });
+  });
+
+  it("marks the teacher from their lessons list, closing it", async () => {
+    const p = await openPayouts({
+      adminTeacherPayoutLessons: { teacherUid: "t-1", throughMonth: "2026-11", startMs: null, endMs: 1, lessons: [], totals: {}, disapprovedTotals: {}, editable: true },
+      adminSetDemoUsers: { updated: 1 },
+    });
+    p.$("#payouts-table tr").click();
+    await p.settle();
+    p.button("#payout-lessons-body", "🧪 Mark teacher as demo").click();
+    await p.settle(); await p.settle();
+    expect(p.callsTo("adminSetDemoUsers")[0].data).toEqual({ uids: ["t-1"], isDemo: true });
+    expect(p.$("#payout-lessons-modal").classList.contains("open")).toBe(false);
+  });
+
+  it("does nothing when the admin cancels", async () => {
+    const p = await openPayouts({ adminSetDemoUsers: { updated: 1 } });
+    p.confirm.mockReturnValueOnce(false);
+    p.button("#payouts-table tr:nth-child(1)", "🧪 Mark demo").click();
+    await p.settle();
+    expect(p.callsTo("adminSetDemoUsers")).toHaveLength(0);
   });
 });

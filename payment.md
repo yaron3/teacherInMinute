@@ -201,11 +201,12 @@ paid, through the end of a chosen month (default: last month):
 - In a teacher's lessons, **✕ Disapprove** leaves a lesson out of the amount
   owed — reason "Testing question" (note optional) or "Other" (reason
   required). Kept in `lessonPayoutDisapprovals`, apart from `questions` so the
-  teacher cannot read the note. **↺ Pay again** undoes it. Neither is allowed
+  teacher cannot read the note. **✓ Approve** undoes it. Neither is allowed
   once the lesson's month is paid; a payout record lists the lessons it left
   out (`disapprovedLessonIds`).
-- **👤 Info** opens the teacher's details, which now offer 🧪 Mark as demo /
-  Unmark demo (also from the Users page).
+- **🧪 Mark demo** on a teacher's row, or in their lessons list, marks them as
+  a demo user, leaving them out of payouts and statistics. **👤 Info** opens
+  the teacher's details, which offer the same (also from the Users page).
 - **💸 Transfer summary** lays out the transfers to make: per channel (bank,
   PayPal, Bit) each teacher's transfer details, amount, minutes taught and
   months, with a ✓ Paid button per row; and, apart, the money waiting for
