@@ -81,6 +81,8 @@ struct ChatSessionDetails: Equatable {
   /// What the teacher is paid per billed minute, as published by `startLesson`.
   /// Zero for a lesson from before fixed rates, which falls back to the share.
   var teacherRatePerMinuteCents: Int = 0
+  /// A practice run with the simulated student: the teacher earns nothing.
+  var isDemo: Bool = false
 }
 
 /// The room and token one participant joins the lesson's media with.
@@ -1223,7 +1225,8 @@ final class ChatSessionService {
       minutesDeadlineAt: normalizedMilliseconds(doubleValue(dict["minutesDeadlineAt"]) ?? 0),
       conversationType: firstString(in: dict, keys: ["conversationType"]),
       startedAt: normalizedMilliseconds(doubleValue(dict["startedAt"]) ?? 0),
-      teacherRatePerMinuteCents: intValue(dict["teacherRatePerMinuteCents"]) ?? 0
+      teacherRatePerMinuteCents: intValue(dict["teacherRatePerMinuteCents"]) ?? 0,
+      isDemo: dict["isDemo"] as? Bool ?? false
     )
   }
 
@@ -2234,6 +2237,9 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
   }
   var primaryAmountSubtitle: String {
     if isTeacherRole {
+      if details?.isDemo == true {
+        return LocalizationSupport.localized("Demo question - no earnings")
+      }
       if teacherRatePerMinuteCents > 0 {
         return String(
           format: LocalizationSupport.localized("Your rate: %@ per minute"),
@@ -2718,7 +2724,8 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
     let teacherCents = teacherRatePerMinuteCents > 0
       ? elapsedMinutes * Double(teacherRatePerMinuteCents)
       : grossCents * (teacherSharePercent / 100.0)
-    let cents = isTeacherRole ? teacherCents : grossCents
+    let earnedCents = details?.isDemo == true ? 0 : teacherCents
+    let cents = isTeacherRole ? earnedCents : grossCents
     return currencyText(cents: max(0, cents))
   }
 
@@ -3875,7 +3882,8 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
       startedAt: updated.startedAt > 0 ? updated.startedAt : current.startedAt,
       teacherRatePerMinuteCents: updated.teacherRatePerMinuteCents > 0
         ? updated.teacherRatePerMinuteCents
-        : current.teacherRatePerMinuteCents
+        : current.teacherRatePerMinuteCents,
+      isDemo: updated.isDemo || current.isDemo
     )
   }
 
@@ -3901,7 +3909,8 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
       minutesDeadlineAt: current.minutesDeadlineAt,
       conversationType: current.conversationType,
       startedAt: current.startedAt,
-      teacherRatePerMinuteCents: current.teacherRatePerMinuteCents
+      teacherRatePerMinuteCents: current.teacherRatePerMinuteCents,
+      isDemo: current.isDemo
     )
     onSessionDetailsUpdated?()
   }
@@ -3956,7 +3965,8 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
       minutesDeadlineAt: current.minutesDeadlineAt,
       conversationType: current.conversationType,
       startedAt: current.startedAt,
-      teacherRatePerMinuteCents: current.teacherRatePerMinuteCents
+      teacherRatePerMinuteCents: current.teacherRatePerMinuteCents,
+      isDemo: current.isDemo
     )
   }
 

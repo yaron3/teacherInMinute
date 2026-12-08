@@ -381,6 +381,24 @@
       <div class="two-col section-gap">
         <div>
           <div class="table-wrap">
+            <div class="table-header"><h3>🎓 Student Sign-up Method</h3></div>
+            <table><thead><tr><th data-nosort>Sign-up method</th><th data-nosort>All signed up</th><th data-nosort>Without demo</th></tr></thead>
+            <tbody id="signup-method-table"><tr class="empty-row"><td colspan="3">Loading…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div>
+          <div class="table-wrap">
+            <div class="table-header"><h3>❓ Questions <span style="color:var(--muted2);font-weight:400;font-size:.75rem">all time, demo users excluded</span></h3></div>
+            <table><thead><tr><th data-nosort>Outcome</th><th data-nosort>Count</th></tr></thead>
+            <tbody id="question-outcomes-table"><tr class="empty-row"><td colspan="2">Loading…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="two-col section-gap">
+        <div>
+          <div class="table-wrap">
             <div class="table-header"><h3>🔍 Searching Queue</h3></div>
             <table><thead><tr><th>Question ID</th><th>Topic</th><th>Waiting</th></tr></thead>
             <tbody id="searching-table"><tr class="empty-row"><td colspan="3">Loading…</td></tr></tbody>
@@ -1734,12 +1752,75 @@ function renderLive(d) {
 
 // ── Overview ─────────────────────────────────────────────────────────────────
 async function loadOverview(quiet = false) {
+  // Reads every account, so the 60s auto-refresh leaves it alone.
+  if (!quiet) loadSignupMethods();
   try {
     const d = await call("adminDashboardStatus", {}, { quiet });
     renderOverview(d);
   } catch (e) {
     showToast("Failed to load overview: " + e.message, "error");
   }
+}
+
+const SIGNUP_PROVIDER_LABELS = { password: "Email", "apple.com": "Apple", "google.com": "Google", phone: "Phone" };
+const SIGNUP_METHODS = ["Email", "Apple", "Google", "Email + Google"];
+let signupLoad = 0;
+
+/** "Email", "Google", "Email + Google"… for one account's provider ids. */
+function signupMethod(providers) {
+  return providers.map(p => SIGNUP_PROVIDER_LABELS[p] || p).sort().join(" + ") || "Unknown";
+}
+
+async function loadSignupMethods() {
+  const load = ++signupLoad;   // a newer load supersedes this one
+  const tb = document.getElementById("signup-method-table");
+  const note = (text) => { tb.innerHTML = `<tr class="empty-row"><td colspan="3">${esc(text)}</td></tr>`; };
+  try {
+    const users = [];
+    let pageToken = null;
+    do {
+      const d = await call("adminListUsers", pageToken ? { pageToken, limit: 1000 } : { limit: 1000 }, { quiet: true });
+      if (load !== signupLoad) return;
+      users.push(...(d.users || []));
+      pageToken = d.nextPageToken;
+    } while (pageToken);
+    renderSignupMethods(users, note);
+  } catch (e) {
+    if (load === signupLoad) note("Could not load: " + e.message);
+  }
+}
+
+/** Students who signed up; guests (anonymous accounts) are not counted. */
+function renderSignupMethods(users, note) {
+  const students = users.filter(u => u.role === "student" && !u.anonymous);
+  if (students.length === 0) return note("No signed-up students");
+  if (students.some(u => !u.providers)) return note("Deploy the admin functions to see sign-up methods");
+
+  const rows = new Map(SIGNUP_METHODS.map(m => [m, { all: 0, real: 0 }]));
+  for (const u of students) {
+    const method = signupMethod(u.providers);
+    if (!rows.has(method)) rows.set(method, { all: 0, real: 0 });
+    rows.get(method).all += 1;
+    if (!u.isDemoUser) rows.get(method).real += 1;
+  }
+  const real = students.filter(u => !u.isDemoUser).length;
+  document.getElementById("signup-method-table").innerHTML = [...rows]
+    .map(([method, n]) => `<tr><td>${esc(method)}</td><td>${n.all}</td><td>${n.real}</td></tr>`).join("")
+    + `<tr style="font-weight:600"><td>Total</td><td>${students.length}</td><td>${real}</td></tr>`;
+}
+
+/** Every question by where it ended up; "Still open" only when there are any. */
+function renderQuestionOutcomes(q) {
+  const open = q.searching + q.accepted + q.inProgress;
+  const rows = [
+    ["Sent", open + q.completed + q.cancelled + q.unanswered],
+    ["Completed", q.completed],
+    ["Cancelled", q.cancelled],
+    ["Unanswered", q.unanswered],
+    ...(open ? [["Still open", open]] : []),
+  ];
+  document.getElementById("question-outcomes-table").innerHTML =
+    rows.map(([label, n]) => `<tr><td>${label}</td><td>${n}</td></tr>`).join("");
 }
 
 function renderOverview(d) {
@@ -1789,6 +1870,7 @@ function renderOverview(d) {
   `;
 
   renderPurchaseWindows(d.purchases);
+  renderQuestionOutcomes(d.questions);
 
   document.getElementById("overview-stats").innerHTML = `
     <div class="stat-card stat-blue">

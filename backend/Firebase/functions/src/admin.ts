@@ -658,6 +658,7 @@ export const adminListUsers = onCall(async (req) => {
       totalEarnings: numberOrNull(fs.totalEarnings),
       hasProfile: withProfile.has(u.uid),
       anonymous: isAnonymous(u),
+      providers: u.providerData.map((p) => p.providerId),
       isDemoUser: fs[DEMO_USER_FIELD] === true,
       lastActiveAt: lastActiveMs(u) || null,
     };

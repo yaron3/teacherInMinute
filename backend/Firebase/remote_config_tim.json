@@ -9798,6 +9798,20 @@
       },
       "valueType": "STRING"
     },
+    "demo_question_earnings": {
+      "defaultValue": {
+        "value": "Demo question - no earnings"
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "שאלת הדגמה - ללא תשלום"
+        },
+        "HebrewApp": {
+          "value": "שאלת הדגמה - ללא תשלום"
+        }
+      },
+      "valueType": "STRING"
+    },
     "live_earnings": {
       "defaultValue": {
         "value": "Live Earnings"

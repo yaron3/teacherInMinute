@@ -299,6 +299,52 @@ describe("live", () => {
   });
 });
 
+// ── Overview tables ───────────────────────────────────────────────────────────
+
+describe("overview tables", () => {
+  const cells = (p: ReturnType<typeof openConsole>, id: string) =>
+    p.$$(`#${id} tr`).map((r) => [...r.querySelectorAll("td")].map((td) => td.textContent));
+
+  it("counts signed-up students by sign-up method, without guests or teachers", async () => {
+    page = openConsole({
+      adminDashboardStatus: dashboard(),
+      adminListUsers: {
+        users: [
+          user({ uid: "1", providers: ["password"] }),
+          user({ uid: "2", providers: ["password"], isDemoUser: true }),
+          user({ uid: "3", providers: ["apple.com"] }),
+          user({ uid: "4", providers: ["password", "google.com"] }),
+          user({ uid: "5", providers: [], anonymous: true }),
+          user({ uid: "6", providers: ["google.com"], role: "teacher" }),
+        ],
+        nextPageToken: null,
+      },
+    });
+    await page.signIn();
+    expect(cells(page, "signup-method-table")).toEqual([
+      ["Email", "2", "1"],
+      ["Apple", "1", "1"],
+      ["Google", "0", "0"],
+      ["Email + Google", "1", "1"],
+      ["Total", "4", "3"],
+    ]);
+  });
+
+  it("asks for a deploy while the backend sends no providers", async () => {
+    page = openConsole({ adminDashboardStatus: dashboard(), adminListUsers: { users: [user()], nextPageToken: null } });
+    await page.signIn();
+    expect(page.$("#signup-method-table").textContent).toContain("Deploy the admin functions");
+  });
+
+  it("shows questions by outcome", async () => {
+    page = openConsole({ adminDashboardStatus: dashboard() });
+    await page.signIn();
+    expect(cells(page, "question-outcomes-table")).toEqual([
+      ["Sent", "10"], ["Completed", "7"], ["Cancelled", "2"], ["Unanswered", "1"],
+    ]);
+  });
+});
+
 // ── Users ─────────────────────────────────────────────────────────────────────
 
 describe("users", () => {
@@ -1335,9 +1381,12 @@ describe("loading every user", () => {
   it("fetches every page in large chunks before showing the list", async () => {
     page = openConsole({ adminDashboardStatus: dashboard(), adminListUsers: pagedUsers() });
     await page.signIn();
+    // The Overview reads the users too; count only what the Users page asks for.
+    for (let i = 0; i < 3; i++) await page.settle();
+    const before = page.callsTo("adminListUsers").length;
     await page.nav("Users");
     for (let i = 0; i < 3; i++) await page.settle();
-    expect(page.callsTo("adminListUsers").map((c) => c.data)).toEqual([
+    expect(page.callsTo("adminListUsers").slice(before).map((c) => c.data)).toEqual([
       { limit: 1000 }, { pageToken: "1", limit: 1000 }, { pageToken: "2", limit: 1000 },
     ]);
     expect(page.$$("#students-table tr")).toHaveLength(3);

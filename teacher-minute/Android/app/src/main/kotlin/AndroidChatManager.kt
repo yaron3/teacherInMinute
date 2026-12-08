@@ -685,6 +685,7 @@ object AndroidChatManager {
                     ?: 75.0
             )
             .put("conversationType", snapshot.firstString("conversationType"))
+            .put("isDemo", snapshot.child("isDemo").value == true)
             // A live question always has its status, and ChatSessionService
             // reads a node without one as a stub left after the lesson ended.
             // Leaving it out made every live lesson read as ended the moment

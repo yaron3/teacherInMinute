@@ -666,6 +666,36 @@ describe("the student's minute allowance", () => {
   });
 });
 
+describe("a simulated question", () => {
+  const NOW_MS = 1_700_000_000_000;
+
+  function seedTenMinutes(studentUid: string): void {
+    seedQuestion({ status: "in_progress", lessonId: "lesson-1", isDemo: true, studentUid });
+    rtdb.set(QUESTION_PATH, {
+      studentUid,
+      teacherUid: "teacher-1",
+      acceptedAt: NOW_MS - 660_000,
+      startedAt: NOW_MS - 600_000,
+    });
+  }
+
+  it("pays the teacher nothing", async () => {
+    seedTenMinutes("demo-student");
+
+    await callEndLesson({ auth: { uid: "teacher-1" }, data: { questionId: "q-1" } });
+
+    expect(question().teacherEarnings).toBe(0);
+  });
+
+  it("still pays for a real student's question that claims to be a demo", async () => {
+    seedTenMinutes("student-1");
+
+    await callEndLesson({ auth: { uid: "teacher-1" }, data: { questionId: "q-1" } });
+
+    expect(question().teacherEarnings).toBe(20);
+  });
+});
+
 describe("endLesson when the other side got there first", () => {
   test("reports success rather than an error", async () => {
     seedQuestion({ status: "completed" });
