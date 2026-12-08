@@ -5212,7 +5212,8 @@ function updateBulkBar(key) {
   const bar = ensureBulkBar(key, tbodies[0]);
   bar.classList.toggle("show", sel.size > 0);
   // Selected rows a search (or the conditions) now hides still get the actions — say how many.
-  const inView = new Set(tbodies.flatMap(shownIds));
+  // From the rows, not their checkboxes, which arrive a moment after a render.
+  const inView = new Set(tbodies.flatMap(tb => [...tb.querySelectorAll("tr[data-id]")].map(r => r.dataset.id)));
   const hidden = [...sel].filter(id => !inView.has(id)).length;
   document.getElementById(`${key}-selected-count`).textContent =
     `${sel.size} selected` + (hidden ? ` · ${hidden} not in the current results` : "");

@@ -358,18 +358,23 @@ describe("users", () => {
     return page;
   }
 
-  it("splits students and teachers into their own tables and marks missing profiles", async () => {
+  it("splits students, teachers and users with no role into their own tables and marks missing profiles", async () => {
     const p = await usersPage([
       user(),
       user({ uid: "uid-3", email: "guest@example.com", role: null, anonymous: true }),
       user({ uid: "uid-2", email: "yossi@example.com", displayName: "Yossi", role: "teacher", totalMinutes: 90, hasProfile: false }),
     ]);
     const students = p.$$("#students-table tr");
-    expect(students.map((r) => r.dataset.id)).toEqual(["uid-1", "uid-3"]);
+    expect(students.map((r) => r.dataset.id)).toEqual(["uid-1"]);
     expect(students[0].textContent).toContain("dana@example.com");
     expect(students[0].textContent).not.toContain("no profile doc");
-    expect(students[1].textContent).toContain("guest");
-    expect(p.$("#students-count").textContent).toBe("(2)");
+    expect(p.$("#students-count").textContent).toBe("(1)");
+
+    const others = p.$$("#others-table tr");
+    expect(others.map((r) => r.dataset.id)).toEqual(["uid-3"]);
+    expect(others[0].textContent).toContain("no role");
+    expect(others[0].textContent).toContain("guest");
+    expect(p.$("#others-count").textContent).toBe("(1)");
 
     const teachers = p.$$("#teachers-table tr");
     expect(teachers.map((r) => r.dataset.id)).toEqual(["uid-2"]);
@@ -733,38 +738,73 @@ describe("multi-select", () => {
   const many = (n: number) =>
     Array.from({ length: n }, (_, i) => user({ uid: `u${i}`, email: `u${i}@example.com`, displayName: `User ${i}` }));
 
-  async function usersPage(users: any[], extra: Record<string, any> = {}) {
+  /** `users` is the fake Firebase Auth: a delete takes the account out of it,
+   *  so the console's reload after a bulk delete sees what is really left. */
+  async function usersPage(
+    users: any[],
+    extra: Record<string, any> | ((auth: any[]) => Record<string, any>) = {}
+  ) {
+    const auth = [...users];
     page = openConsole({
       adminDashboardStatus: dashboard(),
-      adminListUsers: { users, nextPageToken: null },
-      adminBulkDeleteUsers: (d: any) => ({ results: d.uids.map((uid: string) => ({ uid, status: "deleted" })) }),
-      ...extra,
+      adminListUsers: () => ({ users: auth.map((u) => ({ ...u })), nextPageToken: null }),
+      adminBulkDeleteUsers: (d: any) => {
+        d.uids.forEach((uid: string) => auth.splice(auth.findIndex((u) => u.uid === uid), 1));
+        return { results: d.uids.map((uid: string) => ({ uid, status: "deleted" })) };
+      },
+      ...(typeof extra === "function" ? extra(auth) : extra),
     });
     await page.signIn();
     await page.nav("Users");
     return page;
   }
-  const tick = (p: NonNullable<typeof page>, uid: string) => {
-    const box = p.$(`#students-table .row-select[data-id="${uid}"]`) as HTMLInputElement;
+  const tick = (p: NonNullable<typeof page>, uid: string, table = "students-table") => {
+    const box = p.$(`#${table} .row-select[data-id="${uid}"]`) as HTMLInputElement;
     box.checked = !box.checked;
     box.dispatchEvent(new p.window.Event("change", { bubbles: true }));
   };
-  const selectAll = (p: NonNullable<typeof page>, on: boolean) => {
-    const all = p.$("#students-select-all") as HTMLInputElement;
+  const selectAll = (p: NonNullable<typeof page>, on: boolean, table = "students-table") => {
+    const all = p.$(`#${table}-select-all`) as HTMLInputElement;
     all.checked = on;
     all.dispatchEvent(new p.window.Event("change", { bubbles: true }));
   };
+  /** Settles until `done()` holds; a bulk delete awaits many calls in turn. */
+  const until = async (p: NonNullable<typeof page>, done: () => boolean) => {
+    for (let i = 0; i < 200 && !done(); i++) await p.settle();
+    expect(done()).toBe(true);
+  };
+  const deleteStatus = (p: NonNullable<typeof page>) => p.$("#user-delete-status").textContent!;
+  const deleteFinished = (p: NonNullable<typeof page>) => () => p.$("#user-delete-close").style.display !== "none";
 
   it("shows the action bar only while something is selected", async () => {
     const p = await usersPage(many(3));
-    expect(p.$("#students-bulk-bar").classList.contains("show")).toBe(false);
+    expect(p.$("#users-bulk-bar").classList.contains("show")).toBe(false);
     tick(p, "u0");
     tick(p, "u2");
-    expect(p.$("#students-bulk-bar").classList.contains("show")).toBe(true);
-    expect(p.$("#students-selected-count").textContent).toBe("2 selected");
-    expect((p.$("#students-select-all") as HTMLInputElement).indeterminate).toBe(true);
-    p.button("#students-bulk-bar", "Clear").click();
-    expect(p.$("#students-bulk-bar").classList.contains("show")).toBe(false);
+    expect(p.$("#users-bulk-bar").classList.contains("show")).toBe(true);
+    expect(p.$("#users-selected-count").textContent).toBe("2 selected");
+    expect((p.$("#students-table-select-all") as HTMLInputElement).indeterminate).toBe(true);
+    p.button("#users-bulk-bar", "Clear").click();
+    expect(p.$("#users-bulk-bar").classList.contains("show")).toBe(false);
+    expect(p.$$(".row-select").some((b) => (b as HTMLInputElement).checked)).toBe(false);
+  });
+
+  it("shares one selection and one bar across students, teachers and others", async () => {
+    const p = await usersPage([
+      user({ uid: "s1" }),
+      user({ uid: "t1", role: "teacher" }),
+      user({ uid: "o1", role: null }),
+    ]);
+    tick(p, "s1");
+    tick(p, "t1", "teachers-table");
+    tick(p, "o1", "others-table");
+    expect(p.$$(".bulk-bar").filter((b) => b.id.match(/^(students|teachers|others|users)-/)).map((b) => b.id))
+      .toEqual(["users-bulk-bar"]);
+    expect(p.$("#users-selected-count").textContent).toBe("3 selected");
+    // The bar sits above the first group, so a folded group never hides it.
+    expect(p.$("#users-bulk-bar").nextElementSibling!.id).toBe("students-group");
+    p.button("#users-bulk-bar", "Clear").click();
+    expect(p.$$(".row-select").some((b) => (b as HTMLInputElement).checked)).toBe(false);
   });
 
   it("select-all takes only the rows the search shows, and keeps them across searches", async () => {
@@ -774,7 +814,7 @@ describe("multi-select", () => {
     search.dispatchEvent(new p.window.Event("input"));
     await p.settle();
     selectAll(p, true);
-    expect(p.$("#students-selected-count").textContent).toBe("1 selected");
+    expect(p.$("#users-selected-count").textContent).toBe("1 selected");
 
     search.value = "";
     search.dispatchEvent(new p.window.Event("input"));
@@ -783,40 +823,109 @@ describe("multi-select", () => {
     expect((p.$(`#students-table .row-select[data-id="u0"]`) as HTMLInputElement).checked).toBe(false);
   });
 
-  it("deletes a large selection in chunks of 20 after one confirmation", async () => {
+  it("says how many selected users the search now hides", async () => {
+    const p = await usersPage([...many(2), user({ uid: "z", email: "zed@example.com", displayName: "Zed" })]);
+    selectAll(p, true);
+    const search = p.$("#user-search") as HTMLInputElement;
+    search.value = "zed";
+    search.dispatchEvent(new p.window.Event("input"));
+    await p.settle();
+    expect(p.$("#users-selected-count").textContent).toBe("3 selected · 2 not in the current results");
+  });
+
+  it("deletes each selected user in its own call, then checks every one is gone", async () => {
     const p = await usersPage(many(25));
     selectAll(p, true);
-    p.button("#students-bulk-bar", "Delete selected").click();
-    await p.settle(); await p.settle();
+    const listsBefore = p.callsTo("adminListUsers").length;
+    p.button("#users-bulk-bar", "Delete selected").click();
+    await until(p, deleteFinished(p));
+
     expect(p.confirm).toHaveBeenCalledTimes(1);
     expect(p.confirm).toHaveBeenCalledWith(expect.stringContaining("Delete 25 users?"));
-    expect(p.callsTo("adminBulkDeleteUsers").map((c) => c.data.uids.length)).toEqual([20, 5]);
-    expect(p.$("#toast").textContent).toContain("Deleted 25");
+    const calls = p.callsTo("adminBulkDeleteUsers");
+    expect(calls.map((c) => c.data.uids.length)).toEqual(Array(25).fill(1));
+    expect(calls.map((c) => c.data.uids[0]).sort()).toEqual(many(25).map((u) => u.uid).sort());
+    // The check is a fresh listing, not the calls' own word.
+    expect(p.callsTo("adminListUsers").length).toBe(listsBefore + 1);
+    expect(p.$("#user-delete-modal").classList.contains("open")).toBe(true);
+    expect(deleteStatus(p)).toBe("✓ All 25 users deleted — checked against Firebase Auth");
+    expect(p.$("#toast").textContent).toBe("Deleted all 25 users");
+    expect(p.$("#users-bulk-bar").classList.contains("show")).toBe(false);
+  });
+
+  it("keeps at most three deletes in flight", async () => {
+    let inFlight = 0, most = 0;
+    const p = await usersPage(many(10), (auth) => ({
+      adminBulkDeleteUsers: async (d: any) => {
+        most = Math.max(most, ++inFlight);
+        await new Promise((r) => setTimeout(r, 5));
+        inFlight--;
+        auth.splice(auth.findIndex((u) => u.uid === d.uids[0]), 1);
+        return { results: [{ uid: d.uids[0], status: "deleted" }] };
+      },
+    }));
+    selectAll(p, true);
+    p.button("#users-bulk-bar", "Delete selected").click();
+    await until(p, deleteFinished(p));
+    expect(most).toBe(3);
+    expect(deleteStatus(p)).toContain("All 10 users deleted");
+  });
+
+  it("retries an account still there once, and names each one left with its reason", async () => {
+    const tries: Record<string, number> = {};
+    const p = await usersPage(many(4), (auth) => ({
+      adminBulkDeleteUsers: (d: any) => {
+        const uid = d.uids[0];
+        tries[uid] = (tries[uid] ?? 0) + 1;
+        if (uid === "u1" && tries[uid] === 1) throw new Error("deadline-exceeded");
+        if (uid === "u2") return { results: [{ uid, status: "skipped", reason: "your own admin account" }] };
+        if (uid === "u3") return { results: [{ uid, status: "deleted" }] };   // says so, but stays
+        auth.splice(auth.findIndex((u) => u.uid === uid), 1);
+        return { results: [{ uid, status: "deleted" }] };
+      },
+    }));
+    selectAll(p, true);
+    p.button("#users-bulk-bar", "Delete selected").click();
+    await until(p, deleteFinished(p));
+
+    expect(tries).toEqual({ u0: 1, u1: 2, u2: 1, u3: 2 });   // a refusal is not retried
+    expect(deleteStatus(p)).toBe("2 of 4 deleted. 2 users still exist:");
+    const left = p.$("#user-delete-log").textContent!;
+    expect(left).toContain("u2@example.com — skipped: your own admin account");
+    expect(left).toContain("u3@example.com — reported deleted but still listed");
+    expect(left).not.toContain("u1@example.com");
+    expect(p.$("#toast").textContent).toBe("2 deleted, 2 still exist");
+    // The ones left stay selected, ready for another try.
+    expect(p.$("#users-selected-count").textContent).toBe("2 selected");
+  });
+
+  it("stops sending deletes on Stop and lists the ones never tried", async () => {
+    const p = await usersPage(many(9), (auth) => ({
+      adminBulkDeleteUsers: async (d: any) => {
+        await new Promise((r) => setTimeout(r, 5));
+        auth.splice(auth.findIndex((u) => u.uid === d.uids[0]), 1);
+        return { results: [{ uid: d.uids[0], status: "deleted" }] };
+      },
+    }));
+    selectAll(p, true);
+    p.button("#users-bulk-bar", "Delete selected").click();
+    await p.settle();
+    p.$("#user-delete-stop").click();
+    await until(p, deleteFinished(p));
+    const sent = p.callsTo("adminBulkDeleteUsers").length;
+    expect(sent).toBeLessThan(9);
+    expect(deleteStatus(p)).toBe(`${sent} of 9 deleted. ${9 - sent} users still exist (stopped):`);
+    expect(p.$("#user-delete-log").textContent).toContain("not attempted — stopped first");
   });
 
   it("deletes nothing when the confirmation is cancelled", async () => {
     const p = await usersPage(many(2));
     tick(p, "u1");
     p.confirm.mockReturnValueOnce(false);
-    p.button("#students-bulk-bar", "Delete selected").click();
+    p.button("#users-bulk-bar", "Delete selected").click();
     await p.settle();
     expect(p.callsTo("adminBulkDeleteUsers")).toHaveLength(0);
-  });
-
-  it("reports skipped and failed accounts from a bulk delete", async () => {
-    const p = await usersPage(many(3), {
-      adminBulkDeleteUsers: { results: [
-        { uid: "u0", status: "deleted" },
-        { uid: "u1", status: "skipped", reason: "your own admin account" },
-        { uid: "u2", status: "failed", reason: "End your active lesson first." },
-      ] },
-    });
-    selectAll(p, true);
-    p.button("#students-bulk-bar", "Delete selected").click();
-    await p.settle(); await p.settle();
-    const toast = p.$("#toast");
-    expect(toast.textContent).toBe("Deleted 1 · skipped 1 · failed 1 (End your active lesson first.)");
-    expect(toast.classList.contains("error")).toBe(true);
+    expect(p.$("#user-delete-modal").classList.contains("open")).toBe(false);
   });
 
   it("emails the selected users and says how many had no address", async () => {
@@ -824,7 +933,7 @@ describe("multi-select", () => {
       adminSendEmail: { sent: 2, failed: [], withoutEmail: 1, notFound: 0 },
     });
     selectAll(p, true);
-    p.button("#students-bulk-bar", "📧 Email").click();
+    p.button("#users-bulk-bar", "📧 Email").click();
     expect(p.$("#email-modal").classList.contains("open")).toBe(true);
     expect(p.$("#email-to-label").textContent).toBe("3 selected users — 1 without an email will be skipped");
 
@@ -841,6 +950,110 @@ describe("multi-select", () => {
     });
     expect(p.$("#email-modal").classList.contains("open")).toBe(false);
     expect(p.$("#toast").textContent).toBe("Sent 2 · 1 without email");
+  });
+
+  // ── Conditions and select-all-matching ──
+  const DAY = 864e5;
+  const mixed = () => [
+    user({ uid: "s1", email: "s1@example.com", remainingMinutes: 5, lastActiveAt: Date.now() - 2 * DAY }),
+    user({ uid: "s2", email: "s2@example.com", remainingMinutes: 20, lastActiveAt: Date.now() - 45 * DAY }),
+    user({ uid: "t1", email: "t1@example.com", role: "teacher", remainingMinutes: 0, lastActiveAt: Date.now() - 60 * DAY }),
+    user({ uid: "o1", email: null, role: null, remainingMinutes: 0, lastActiveAt: Date.now() - 1 * DAY }),
+  ];
+  const fire = (p: NonNullable<typeof page>, el: Element, value: string) => {
+    (el as HTMLInputElement).value = value;
+    el.dispatchEvent(new p.window.Event(el.tagName === "INPUT" ? "input" : "change", { bubbles: true }));
+  };
+  /** Adds a condition row the way the admin does: field, then operator, then value. */
+  const addCond = (p: NonNullable<typeof page>, field: string, op: string, value?: string) => {
+    p.button("#page-users", "+ Add condition").click();
+    const row = () => p.$$("#user-cond-rows .cond-row").at(-1)!;
+    fire(p, row().querySelector("select")!, field);   // re-renders the row
+    fire(p, row().querySelectorAll("select")[1], op);
+    if (value !== undefined) fire(p, row().querySelectorAll("select")[2] ?? row().querySelector("input")!, value);
+  };
+  const matchMode = (p: NonNullable<typeof page>, mode: "all" | "any") => fire(p, p.$("#user-cond-mode"), mode);
+  const shownIds = (p: NonNullable<typeof page>) =>
+    p.$$("#students-table tr, #teachers-table tr, #others-table tr").map((r) => r.dataset.id).filter(Boolean).sort();
+
+  it("narrows the list by conditions, all of them or any", async () => {
+    const p = await usersPage(mixed());
+    expect(p.$("#users-match-count").textContent).toBe("4 users");
+
+    addCond(p, "role", "is", "teachers");
+    expect(shownIds(p)).toEqual(["t1"]);
+    expect(p.$("#users-match-count").textContent).toBe("1 of 4 users match");
+
+    addCond(p, "remaining", ">", "10");
+    expect(shownIds(p)).toEqual([]);
+    matchMode(p, "any");
+    expect(shownIds(p)).toEqual(["s2", "t1"]);
+    expect(p.$$("#user-cond-rows .cond-join").map((j) => j.textContent)).toEqual(["Where", "or"]);
+
+    p.button("#page-users", "Clear conditions").click();
+    expect(shownIds(p)).toEqual(["o1", "s1", "s2", "t1"]);
+  });
+
+  it("filters by days since last active, and by an empty email", async () => {
+    const p = await usersPage(mixed());
+    addCond(p, "lastActive", "more", "30");
+    expect(shownIds(p)).toEqual(["s2", "t1"]);
+    fire(p, p.$$("#user-cond-rows select")[1], "less");
+    expect(shownIds(p)).toEqual(["o1", "s1"]);
+
+    p.button("#page-users", "Clear conditions").click();
+    addCond(p, "email", "empty");
+    expect(p.$("#user-cond-rows input")).toBeNull();   // nothing to fill in
+    expect(shownIds(p)).toEqual(["o1"]);
+    fire(p, p.$$("#user-cond-rows select")[1], "set");
+    expect(shownIds(p)).toEqual(["s1", "s2", "t1"]);
+  });
+
+  it("ignores a condition whose value is still blank", async () => {
+    const p = await usersPage(mixed());
+    addCond(p, "remaining", ">");
+    expect(shownIds(p)).toEqual(["o1", "s1", "s2", "t1"]);
+  });
+
+  it("selects every matching user across the groups, folded ones included", async () => {
+    const p = await usersPage(mixed());
+    (p.$("#teachers-group") as HTMLDetailsElement).open = false;
+    addCond(p, "role", "is", "teachers");
+    addCond(p, "remaining", ">", "10");
+    matchMode(p, "any");
+    await p.settle();   // the checkboxes join each freshly rendered row
+    const btn = p.$("#users-select-matching");
+    expect(btn.textContent).toBe("Select all 2 matching");
+    btn.click();
+    expect(p.$("#users-selected-count").textContent).toBe("2 selected");
+    expect((p.$('#teachers-table .row-select[data-id="t1"]') as HTMLInputElement).checked).toBe(true);
+    expect((p.$('#students-table .row-select[data-id="s2"]') as HTMLInputElement).checked).toBe(true);
+
+    p.button("#page-users", "Clear conditions").click();
+    await p.settle();
+    expect(p.$("#users-selected-count").textContent).toBe("2 selected");
+    expect((p.$('#students-table .row-select[data-id="s1"]') as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("exports the selection from the user data, with one set of columns for every role", async () => {
+    const p = await usersPage(mixed());
+    tick(p, "s1");
+    tick(p, "t1", "teachers-table");
+    let blob: Blob | undefined;
+    p.window.URL.createObjectURL = (b: Blob) => { blob = b; return "blob:x"; };
+    p.window.HTMLAnchorElement.prototype.click = function () { /* no navigation in jsdom */ };
+    p.button("#users-bulk-bar", "Export CSV").click();
+    const text = await new Promise<string>((res) => {
+      const reader = new p.window.FileReader();
+      reader.onload = () => res(reader.result as string);
+      reader.readAsText(blob!);
+    });
+    const csv = text.replace(/^﻿/, "").split("\n");
+    expect(csv[0]).toBe("id,email,display name,role,guest,remaining min,total min,joined,last active,demo,disabled");
+    expect(csv.slice(1).map((l) => l.split(",").slice(0, 4).join(","))).toEqual([
+      "s1,s1@example.com,Dana,student",
+      "t1,t1@example.com,Dana,teacher",
+    ]);
   });
 });
 
@@ -884,10 +1097,11 @@ describe("anonymous cleanup", () => {
     p.button("#cleanup-modal", "Find").click();
     await p.settle();
     p.$("#cleanup-delete").click();
-    for (let i = 0; i < 5; i++) await p.settle();
+    for (let i = 0; i < 20; i++) await p.settle();
 
     const calls = p.callsTo("adminBulkDeleteUsers");
-    expect(calls.map((c) => c.data.uids.length)).toEqual([20, 20, 5]);
+    // Five per call, so the progress bar moves about every 30 seconds.
+    expect(calls.map((c) => c.data.uids.length)).toEqual(Array(9).fill(5));
     expect(calls.every((c) => c.data.requireInactiveAnonymousDays === 14)).toBe(true);
     expect(calls.flatMap((c) => c.data.uids)).toEqual(uids);
     expect((p.$("#cleanup-progress").firstElementChild as HTMLElement).style.width).toBe("100%");
@@ -1175,19 +1389,19 @@ describe("demo users", () => {
     search.dispatchEvent(new p.window.Event("input"));
     await p.settle();
     tickIn(p, "students-table", "s1");
-    p.button("#students-bulk-bar", "🧪 Mark as demo").click();
+    p.button("#users-bulk-bar", "🧪 Mark as demo").click();
     await p.settle();
 
     expect(p.confirm).toHaveBeenCalledTimes(1);
     expect(p.callsTo("adminSetDemoUsers")[0].data).toEqual({ uids: ["s1"], isDemo: true });
     expect(p.$('#students-table tr[data-id="s1"]').textContent).toContain("Demo");
-    expect(p.$("#students-bulk-bar").classList.contains("show")).toBe(false);
+    expect(p.$("#users-bulk-bar").classList.contains("show")).toBe(false);
 
     search.value = "";
     search.dispatchEvent(new p.window.Event("input"));
     await p.settle();
     tickIn(p, "teachers-table", "t1");
-    p.button("#teachers-bulk-bar", "🧪 Mark as demo").click();
+    p.button("#users-bulk-bar", "🧪 Mark as demo").click();
     await p.settle();
     expect(p.callsTo("adminSetDemoUsers")[1].data).toEqual({ uids: ["t1"], isDemo: true });
     expect(p.$('#teachers-table tr[data-id="t1"]').textContent).toContain("Demo");
@@ -1196,7 +1410,7 @@ describe("demo users", () => {
   it("unmarks demo users", async () => {
     const p = await usersPage([user({ uid: "s1", isDemoUser: true })]);
     tickIn(p, "students-table", "s1");
-    p.button("#students-bulk-bar", "Unmark demo").click();
+    p.button("#users-bulk-bar", "Unmark demo").click();
     await p.settle();
     expect(p.callsTo("adminSetDemoUsers")[0].data).toEqual({ uids: ["s1"], isDemo: false });
     expect(p.$('#students-table tr[data-id="s1"]').textContent).not.toContain("Demo");
@@ -1206,7 +1420,7 @@ describe("demo users", () => {
     const p = await usersPage([user({ uid: "s1" })]);
     p.confirm.mockReturnValueOnce(false);
     tickIn(p, "students-table", "s1");
-    p.button("#students-bulk-bar", "🧪 Mark as demo").click();
+    p.button("#users-bulk-bar", "🧪 Mark as demo").click();
     await p.settle();
     expect(p.callsTo("adminSetDemoUsers")).toHaveLength(0);
   });
