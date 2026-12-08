@@ -287,7 +287,9 @@ struct WhiteboardView: View {
   func mayStartStroke() -> Bool {
 	guard !viewModel.canDrawOnBoard else { return true }
 	isDrawGestureBlocked = true
-	isAskToDrawPresented = true
+	// With the lesson over, or either side cut off, there is nobody to ask:
+	// the banner above says why, and an ask would only sit waiting.
+	isAskToDrawPresented = viewModel.isBoardDrawAskAvailable
 	return false
   }
 
@@ -394,6 +396,9 @@ struct WhiteboardView: View {
 	  message: askToDrawMessage,
 	  actions: askToDrawActions
 	)
+	.onChange(of: viewModel.isBoardDrawAskAvailable) { _, isAvailable in
+	  if !isAvailable { isAskToDrawPresented = false }
+	}
 	.onChange(of: strokes) { oldStrokes, newStrokes in
 	  if !oldStrokes.isEmpty && newStrokes.isEmpty {
 		if localClearInitiated {

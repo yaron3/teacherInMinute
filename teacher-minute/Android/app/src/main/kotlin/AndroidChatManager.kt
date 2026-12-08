@@ -788,6 +788,19 @@ object AndroidChatManager {
         Tasks.await(write, TIMEOUT_SECONDS, TimeUnit.SECONDS)
     }
 
+    /**
+     * Restamps this side's `beatAt`, on the server's clock. The other side
+     * takes a beat that stops moving as this side gone. See
+     * `PeerPresenceTracker` on the Swift side.
+     */
+    @JvmStatic
+    fun beatLessonPresence(questionId: String, role: String) {
+        val write = lessonPresenceSide(questionId, role)
+            .child("beatAt")
+            .setValue(ServerValue.TIMESTAMP)
+        Tasks.await(write, TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    }
+
     /** Both sides' presence as the node holds it, keyed by role. */
     @JvmStatic
     fun fetchLessonPresenceJson(questionId: String): String {

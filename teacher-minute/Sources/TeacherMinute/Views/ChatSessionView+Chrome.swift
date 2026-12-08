@@ -230,7 +230,11 @@ extension ChatSessionView {
   /// microphone and camera are doing — this side's from the device, the other
   /// side's from what they have told the session.
   var sessionIdentities: [SessionIdentity] {
-    let peerIsLive = viewModel.peerSecondsToReconnect(at: displayDate) == nil
+    // Neither dot stays lit once the lesson is over, or for a side that is cut
+    // off: a green dot there read as the lesson still going.
+    let isOver = sessionFrozenDate != nil
+    let peerIsLive = !isOver && viewModel.peerSecondsToReconnect(at: displayDate) == nil
+    let ownIsLive = !isOver && viewModel.selfSecondsToReconnect(at: displayDate) == nil
     // A video lesson that started without its camera has none to show.
     let ownState = MediaDeviceState(
       micMuted: viewModel.isMicMuted,
@@ -241,7 +245,7 @@ extension ChatSessionView {
       imageURL: viewModel.currentUserImageURL,
       name: viewModel.youLabel,
       subtitle: isStudent ? viewModel.studentRoleLabel : viewModel.teacherRoleLabel,
-      isLive: true,
+      isLive: ownIsLive,
       badges: statusBadges(for: ownState, prefix: "own", isOwn: true)
     )
     let peer = SessionIdentity(
