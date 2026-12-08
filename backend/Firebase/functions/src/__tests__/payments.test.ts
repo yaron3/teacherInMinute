@@ -131,6 +131,7 @@ jest.mock("../tranzila", () => ({
   createHandshake: jest.fn(),
 }));
 
+import { JSDOM } from "jsdom";
 import { captureOrder } from "../paypal";
 import {
   allowedWebReturnUrl,
@@ -141,10 +142,11 @@ import {
   paypalCancel,
   paypalWebhook,
   tranzilaCharge,
+  tranzilaCheckout,
   tranzilaNotify,
 } from "../payments";
 import { generateBraintreeClientToken } from "../braintree";
-import { TranzilaApiError } from "../tranzila";
+import { createHandshake, TranzilaApiError } from "../tranzila";
 
 type RequestHandler = (
   req: { method?: string; query: Record<string, string | undefined>; headers?: Record<string, string>; body?: unknown },
@@ -406,6 +408,60 @@ describe("paypalWebhook PAYMENT.CAPTURE.DENIED", () => {
     await webhook(deniedEvent(), fakeResponse());
 
     expect(checkoutStatus()).toBe("cancelled");
+  });
+});
+
+describe("tranzilaCheckout card form", () => {
+  // The page runs in jsdom with a stand-in for Tranzila's Hosted Fields, whose
+  // <script src> never loads here.
+  async function openPage() {
+    seedCheckout({ status: "tranzila_created", paypalOrderId: null });
+    (createHandshake as jest.Mock).mockResolvedValue("thtk-1");
+    const res = fakeResponse();
+    await (tranzilaCheckout as unknown as RequestHandler)({ query: { checkoutId: "checkout-1" } }, res);
+    const html = res.send.mock.calls[0][0] as string;
+    const events: Record<string, () => void> = {};
+    const charge = jest.fn();
+    const dom = new JSDOM(html, {
+      runScripts: "dangerously",
+      beforeParse(window) {
+        Object.assign(window, {
+          TzlaHostedFields: {
+            create: () => ({
+              onEvent: (name: string, fn: () => void) => { events[name] = fn; },
+              charge,
+            }),
+          },
+        });
+      },
+    });
+    return { document: dom.window.document, events, charge };
+  }
+
+  // Chrome offers a saved card only for fields it sees as one card form.
+  test("puts the card fields in one autofillable form", async () => {
+    const { document } = await openPage();
+    const form = document.querySelector("form#card-form") as HTMLFormElement;
+    expect(form.getAttribute("autocomplete")).toBe("on");
+    for (const id of ["#card-number", "#card-expiry", "#card-cvv", "#submit-btn"]) {
+      expect(form.querySelector(id)).not.toBeNull();
+    }
+    expect(form.querySelector("#submit-btn")!.getAttribute("type")).toBe("submit");
+  });
+
+  test("Pay charges once, and only after Tranzila is ready", async () => {
+    const { document, events, charge } = await openPage();
+    const pay = document.querySelector("#submit-btn") as HTMLButtonElement;
+    const form = document.querySelector("#card-form") as HTMLFormElement;
+
+    form.requestSubmit();
+    expect(charge).not.toHaveBeenCalled();
+
+    events.ready();
+    pay.click();
+    pay.click();
+    expect(charge).toHaveBeenCalledTimes(1);
+    expect(charge.mock.calls[0][0]).toMatchObject({ thtk: "thtk-1", tran_mode: "N" });
   });
 });
 

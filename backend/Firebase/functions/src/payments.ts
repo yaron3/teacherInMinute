@@ -964,12 +964,12 @@ button:disabled{background:#93c5fd;cursor:not-allowed}
 <body>
 <h1>Pay by credit or debit card</h1>
 <div class="amount">${amountLabel}</div>
-<div id="card-form">
+<form id="card-form" autocomplete="on" novalidate>
   <label>Card number</label><div id="card-number" class="field"></div>
   <label>Expiry</label><div id="card-expiry" class="field"></div>
   <label>CVV</label><div id="card-cvv" class="field"></div>
-  <button id="submit-btn" type="button">Pay ${amountLabel}</button>
-</div>
+  <button id="submit-btn" type="submit">Pay ${amountLabel}</button>
+</form>
 <div id="error" class="error"></div>
 <a class="cancel" href="${cancelUrl}">Cancel and go back</a>
 <script src="https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(clientId)}&currency=${encodeURIComponent(checkout.currency)}&components=card-fields&intent=capture"></script>
@@ -995,7 +995,9 @@ button:disabled{background:#93c5fd;cursor:not-allowed}
       cardField.NumberField().render("#card-number");
       cardField.ExpiryField().render("#card-expiry");
       cardField.CVVField().render("#card-cvv");
-      submitBtn.addEventListener("click", () => {
+      document.getElementById("card-form").addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (submitBtn.disabled) return;
         submitBtn.disabled = true;
         cardField.submit().catch((err) => {
           console.error(err);
@@ -1021,6 +1023,13 @@ button:disabled{background:#93c5fd;cursor:not-allowed}
 });
 
 // ─── tranzilaCheckout (HTTP) ──────────────────────────────────────────────────
+// The card fields sit in a <form autocomplete="on"> (submitted by the Pay
+// button, never sent: the script takes the submit) so the browser treats them
+// as one card form. Chrome then groups the card number, expiry and CVV frames
+// together, offers a saved card when one is clicked, and can offer to save a
+// new card after a payment. The inputs themselves live in the provider's
+// frames, which set their own autocomplete attributes.
+//
 // Tranzila checkout page. Cards: Hosted Fields validate the card (J2) and
 // tokenize it against a handshake locking the package price; the token is then
 // posted to `tranzilaCharge`, which takes the money. Apple Pay / Google Pay
@@ -1171,12 +1180,12 @@ ${dark ? DARK_CHECKOUT_CSS : ""}
   ${wallet === "apple_pay" ? `<button id="pay-apple" class="wallet" type="button" aria-label="Apple Pay" onclick="hfChargeApple(applePayParams, onWalletResult)"></button>` : ""}
   ${wallet === "google_pay" ? `<button id="pay-google" class="wallet" type="button" onclick="chargeGooglePay()">Pay with Google Pay</button>` : ""}
   ${wallet ? `<div id="divider" class="divider">or pay by card</div>` : ""}
-  <div id="card-form">
+  <form id="card-form" autocomplete="on" novalidate>
     <label>Card number</label><div id="card-number" class="field"></div>
     <label>Expiry</label><div id="card-expiry" class="field"></div>
     <label>CVV</label><div id="card-cvv" class="field"></div>
-    <button id="submit-btn" type="button" disabled>Pay ${amountLabel}</button>
-  </div>
+    <button id="submit-btn" type="submit" disabled>Pay ${amountLabel}</button>
+  </form>
 </div>
 <div id="notice" class="notice"></div>
 <div id="error" class="error"></div>
@@ -1273,7 +1282,9 @@ ${wallet === "apple_pay" ? `<script src="https://hf.tranzila.com/assets/js/thfap
         showWallet("pay-apple");
       }
     });
-    submitBtn.addEventListener("click", () => {
+    document.getElementById("card-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (submitBtn.disabled) return;
       submitBtn.disabled = true;
       errorEl.style.display = "none";
       fields.charge(cardParams, (err, response) => {
