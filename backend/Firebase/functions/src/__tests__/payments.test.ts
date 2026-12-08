@@ -422,25 +422,24 @@ describe("tranzilaCheckout card form", () => {
     const html = res.send.mock.calls[0][0] as string;
     const events: Record<string, () => void> = {};
     const charge = jest.fn();
+    const create = jest.fn(() => ({
+      onEvent: (name: string, fn: () => void) => { events[name] = fn; },
+      charge,
+    }));
     const dom = new JSDOM(html, {
       runScripts: "dangerously",
       beforeParse(window) {
-        Object.assign(window, {
-          TzlaHostedFields: {
-            create: () => ({
-              onEvent: (name: string, fn: () => void) => { events[name] = fn; },
-              charge,
-            }),
-          },
-        });
+        Object.assign(window, { TzlaHostedFields: { create } });
       },
     });
-    return { document: dom.window.document, events, charge };
+    return { document: dom.window.document, events, charge, create };
   }
 
   // Chrome offers a saved card only for fields it sees as one card form.
   test("puts the card fields in one autofillable form", async () => {
-    const { document } = await openPage();
+    const { document, create } = await openPage();
+    // Tranzila then marks its boxes cc-number / cc-exp / cc-csc, not "off".
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ autocomplete: true }));
     const form = document.querySelector("form#card-form") as HTMLFormElement;
     expect(form.getAttribute("autocomplete")).toBe("on");
     for (const id of ["#card-number", "#card-expiry", "#card-cvv", "#submit-btn"]) {

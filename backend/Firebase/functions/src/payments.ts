@@ -1028,7 +1028,8 @@ button:disabled{background:#93c5fd;cursor:not-allowed}
 // as one card form. Chrome then groups the card number, expiry and CVV frames
 // together, offers a saved card when one is clicked, and can offer to save a
 // new card after a payment. The inputs themselves live in the provider's
-// frames, which set their own autocomplete attributes.
+// frames: Tranzila types them for autofill only when created with
+// `autocomplete: true`.
 //
 // Tranzila checkout page. Cards: Hosted Fields validate the card (J2) and
 // tokenize it against a handshake locking the package price; the token is then
@@ -1265,6 +1266,10 @@ ${wallet === "apple_pay" ? `<script src="https://hf.tranzila.com/assets/js/thfap
   try {
     fields = TzlaHostedFields.create({
       sandbox: false,
+      // Without it Tranzila marks every card box autocomplete="off" and
+      // Chrome offers no saved card; with it each box gets its own type
+      // (cc-number, cc-exp, cc-csc).
+      autocomplete: true,
       fields: {
         credit_card_number: { selector: "#card-number", placeholder: "4580 4580 4580 4580" },
         cvv: { selector: "#card-cvv", placeholder: "123" },
