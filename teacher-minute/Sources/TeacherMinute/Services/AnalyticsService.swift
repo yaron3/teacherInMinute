@@ -134,6 +134,11 @@ enum AnalyticsEvent {
     // Backend errors
     static let firestorePermissionDenied = "firestore_permission_denied"
 
+    // Whiteboard
+    /// A pen stroke held at its end turned into a clean shape. `kind` says
+    /// which (`line`, `circle`, `triangle`…).
+    static let boardShapeSnapped = "board_shape_snapped"
+
     // Every tap and every error, whatever else they log
     /// A button, toggle, picker or other control was tapped. `element` names
     /// it (`login_submit`), `screen` is the tracked screen on top, `role` the

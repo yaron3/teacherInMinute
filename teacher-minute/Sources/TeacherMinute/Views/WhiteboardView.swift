@@ -112,7 +112,18 @@ struct WhiteboardView: View {
   /// Strokes this side has rubbed out, so their removal is not mistaken for
   /// the other side clearing the board.
   @State var locallyErasedIDs: Set<String> = []
-  
+  /// Where the pen came to rest, in screen points (hold-to-snap).
+  @State var snapHoldAnchor: CGPoint?
+  /// Bumped on every real movement, so only the last rest timer may snap.
+  @State var snapHoldGeneration = 0
+  /// The pen stroke under way has become a shape and stays one until lift.
+  @State var isActiveStrokeSnapped = false
+  /// Set in Settings → Preferences: every pen stroke snaps as the finger
+  /// lifts, with no need to rest on it.
+  @AppStorage(SessionPreferences.boardAlwaysStraightenKey) var alwaysStraighten = false
+  /// Counts snaps; each change gives the light tap of `.sensoryFeedback`.
+  @State var snapFeedbackCount = 0
+
   @Environment(\.horizontalSizeClass) var hSizeClass
   @Environment(\.colorScheme) var colorScheme
   
@@ -413,6 +424,7 @@ struct WhiteboardView: View {
 		  trackTap("whiteboard_move_mode")
 		  activeStroke.removeAll()
 		  shapeStartLogical = nil
+		  resetShapeSnap()
 		  lastMoveDragTranslation = .zero
 		  isMoveMode.toggle()
 		} label: {
@@ -559,6 +571,7 @@ struct WhiteboardView: View {
 	  selectedTool = tool
 	  activeStroke.removeAll()
 	  shapeStartLogical = nil
+	  resetShapeSnap()
 	  if isMoveMode {
 		isMoveMode = false
 		lastMoveDragTranslation = .zero
@@ -589,6 +602,7 @@ struct WhiteboardView: View {
   func performClear() {
 	activeStroke.removeAll()
 	shapeStartLogical = nil
+	resetShapeSnap()
 	localClearInitiated = true
 	onClear()
   }
@@ -689,6 +703,11 @@ struct WhiteboardView: View {
 		  Text(viewModel.boardHintText)
 			.font(.system(size: 12))
 			.foregroundStyle(theme.secondaryText)
+		  Text(alwaysStraighten ? viewModel.boardAutoSnapHintText : viewModel.boardSnapHintText)
+			.font(.system(size: 12))
+			.foregroundStyle(theme.secondaryText)
+			.multilineTextAlignment(.center)
+			.padding(.horizontal, 24)
 		}
 	  }
 
@@ -750,6 +769,9 @@ struct WhiteboardView: View {
 	  }
 	}
 	.overlay(gestureLayer(viewSize: viewSize))
+	// A stroke snapping to a shape: SwiftUI's own "snapped to a guide" tap,
+	// which Skip plays on Android too (it needs the VIBRATE permission).
+	.sensoryFeedback(.alignment, trigger: snapFeedbackCount)
 	.overlay(alignment: .bottomTrailing) {
 	  jumpToPeerButton(viewSize: viewSize)
 	}
@@ -770,10 +792,12 @@ struct WhiteboardView: View {
 		  erase(at: viewPoint, viewSize: viewSize)
 		  return
 		}
+		resetShapeSnap()
 		guard mayStartStroke() else { return }
 		let logical = viewToLogical(viewPoint, viewSize: viewSize)
 		if selectedTool == .pen {
 		  activeStroke = [logical]
+		  notePenMoved(to: viewPoint, viewSize: viewSize)
 		} else {
 		  shapeStartLogical = logical
 		  activeStroke = [logical]
@@ -787,12 +811,16 @@ struct WhiteboardView: View {
 		guard !isDrawGestureBlocked else { return }
 		let logical = viewToLogical(viewPoint, viewSize: viewSize)
 		if selectedTool == .pen {
+		  guard !isActiveStrokeSnapped else { return }
 		  activeStroke = activeStroke + [logical]
+		  notePenMoved(to: viewPoint, viewSize: viewSize)
 		} else if let start = shapeStartLogical {
 		  activeStroke = shapePoints(from: start, to: logical, tool: selectedTool)
 		}
 	  },
 	  onDrawEnded: {
+		snapOnLiftIfAlways(viewSize: viewSize)
+		resetShapeSnap()
 		guard !isDrawGestureBlocked else {
 		  isDrawGestureBlocked = false
 		  return
@@ -804,6 +832,7 @@ struct WhiteboardView: View {
 		onStrokeFinished(completed)
 	  },
 	  onDrawCancelled: {
+		resetShapeSnap()
 		isDrawGestureBlocked = false
 		activeStroke.removeAll()
 		shapeStartLogical = nil
@@ -847,10 +876,13 @@ struct WhiteboardView: View {
 			let logical = viewToLogical(clamped, viewSize: viewSize)
 			if selectedTool == .pen {
 			  if activeStroke.isEmpty {
+				resetShapeSnap()
 				activeStroke = [logical]
 			  } else {
+				guard !isActiveStrokeSnapped else { return }
 				activeStroke = activeStroke + [logical]
 			  }
+			  notePenMoved(to: clamped, viewSize: viewSize)
 			} else {
 			  if shapeStartLogical == nil {
 				shapeStartLogical = logical
@@ -862,6 +894,8 @@ struct WhiteboardView: View {
 		  }
 		  .onEnded { _ in
 			lastMoveDragTranslation = .zero
+			snapOnLiftIfAlways(viewSize: viewSize)
+			resetShapeSnap()
 			guard !isMoveMode else {
 			  return
 			}
@@ -887,6 +921,7 @@ struct WhiteboardView: View {
 			  lastPinchMagnification = 1
 			  activeStroke.removeAll()
 			  shapeStartLogical = nil
+			  resetShapeSnap()
 			  isDrawGestureBlocked = true
 			}
 			guard lastPinchMagnification > 0 else { return }
