@@ -1381,12 +1381,22 @@ function ago(ms) {
   return Math.floor(h / 24) + "d ago";
 }
 let defaultCurrency = "USD";
+/** Some stored currencies keep their JSON quotes (`"ILS"`) or are lowercase;
+ *  Intl rejects those, which once left the Payments page on "Loading…". */
+function currencyCode(raw) {
+  const code = String(raw ?? "").replace(/[^A-Za-z]/g, "").toUpperCase();
+  return code.length === 3 ? code : defaultCurrency;
+}
 function money(cents, currency) {
-  const c = currency || defaultCurrency;
-  return new Intl.NumberFormat(undefined, {
-    style: "currency", currency: c,
-    minimumFractionDigits: 2, maximumFractionDigits: 2,
-  }).format(cents / 100);
+  const c = currencyCode(currency || defaultCurrency);
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: "currency", currency: c,
+      minimumFractionDigits: 2, maximumFractionDigits: 2,
+    }).format(cents / 100);
+  } catch {
+    return `${(cents / 100).toFixed(2)} ${c}`;
+  }
 }
 function formatRevenue(rev) {
   if (rev?.byCurrency && Object.keys(rev.byCurrency).length > 0) {
@@ -3221,7 +3231,7 @@ async function loadPayments() {
     payments.forEach(p => {
       if (p.status !== "completed") return;
       totalCompleted++;
-      const c = p.currency || defaultCurrency;
+      const c = currencyCode(p.currency);
       byCurrency[c] = (byCurrency[c] || 0) + (p.priceCents || 0);
     });
 

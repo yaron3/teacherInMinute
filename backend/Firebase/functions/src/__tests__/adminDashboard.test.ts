@@ -519,6 +519,27 @@ describe("payments", () => {
     expect(page.$("#payment-stats").style.display).toBe("none");
   });
 
+  // Older checkouts hold the code with its JSON quotes; Intl threw on it.
+  it("shows payments whose currency is stored quoted or lowercase", async () => {
+    page = openConsole({
+      adminDashboardStatus: dashboard(),
+      adminListPayments: {
+        payments: [
+          { id: "pay-1", status: "completed", priceCents: 5000, currency: '"ILS"', createdAt: Date.now() },
+          { id: "pay-2", status: "completed", priceCents: 1000, currency: "ils", createdAt: Date.now() },
+          { id: "pay-3", status: "completed", priceCents: 700, currency: " usd ", createdAt: Date.now() },
+        ],
+      },
+    });
+    await page.signIn();
+    await page.nav("Payments");
+    expect(page.$$("#payments-table tr")).toHaveLength(3);
+    expect(page.$("#payments-table").textContent).toMatch(/₪\s?50\.00/);
+    // One currency, one total.
+    expect(page.$("#payment-stats").textContent).toMatch(/₪\s?60\.00/);
+    expect(page.$("#payment-stats").textContent).toContain("$7.00");
+  });
+
   // It used to stay on "Loading…" for good, with the reason only in a toast.
   it("shows the error in the table when loading fails", async () => {
     page = openConsole({

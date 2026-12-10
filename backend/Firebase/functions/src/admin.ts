@@ -19,6 +19,7 @@ import { validateEmail, emailRejectionMessage } from "./emailValidation";
 import { readSupportSettings, supportCaseUrl, writeSupportSettings } from "./supportSettings";
 import { contactAttachmentPaths } from "./contactAttachments";
 import { sendAdminPush } from "./fcm";
+import { normalizeCurrencyCode } from "./currencyCode";
 import { wantsPush } from "./scoring";
 import { MAX_TEACHER_RATE_ILS, parseAdminTeacherRate } from "./pricing";
 import { PURCHASE_WINDOWS, PurchaseRow, purchaseMethod, summarizePurchases } from "./purchaseStats";
@@ -470,7 +471,7 @@ export const adminDashboardStatus = onCall(async (req) => {
 
   const realPayments = completedPaymentsSnap.docs.filter((d) => !demoUids.has(String(d.data().uid ?? "")));
   for (const d of realPayments) {
-    const c = (d.data().currency as string) || "USD";
+    const c = normalizeCurrencyCode(d.data().currency);
     const cents = Number(d.data().priceCents) || 0;
     totalCentsByCurrency[c] = (totalCentsByCurrency[c] ?? 0) + cents;
     countByCurrency[c] = (countByCurrency[c] ?? 0) + 1;
@@ -525,7 +526,7 @@ export const adminDashboardStatus = onCall(async (req) => {
     purchaseRows.set(d.id, {
       uid: String(data.uid ?? ""),
       status: String(data.status ?? ""),
-      currency: (data.currency as string) || "USD",
+      currency: normalizeCurrencyCode(data.currency),
       priceCents: Number(data.priceCents) || 0,
       minutes: Number(data.minutes) || 0,
       method: purchaseMethod(data),
@@ -1360,6 +1361,7 @@ export const adminListPayments = onCall(async (req) => {
     return {
       ...data,
       id: d.id,
+      currency: normalizeCurrencyCode(data.currency),
       provider,
       paymentMethod: firstString(data.paymentMethod) ?? (provider === "paypal" ? "paypal" : null),
       transactionId: firstString(
