@@ -518,6 +518,33 @@ describe("payments", () => {
     expect(page.callsTo("adminListPayments").at(-1)!.data).toMatchObject({ statusFilter: "cancelled" });
     expect(page.$("#payment-stats").style.display).toBe("none");
   });
+
+  // It used to stay on "Loading…" for good, with the reason only in a toast.
+  it("shows the error in the table when loading fails", async () => {
+    page = openConsole({
+      adminDashboardStatus: dashboard(),
+      adminListPayments: () => { throw new Error("This filter needs a Firestore index"); },
+    });
+    await page.signIn();
+    await page.nav("Payments");
+    const table = page.$("#payments-table").textContent!;
+    expect(table).not.toContain("Loading…");
+    expect(table).toContain("Couldn't load payments: This filter needs a Firestore index");
+  });
+
+  it("shows Loading… again on each tab, then that tab's rows", async () => {
+    page = openConsole({
+      adminDashboardStatus: dashboard(),
+      adminListPayments: { payments: [{ id: "pay-1", status: "completed", priceCents: 5000, currency: "ILS", createdAt: Date.now() }] },
+    });
+    await page.signIn();
+    await page.nav("Payments");
+    page.$$("#page-payments .filter-tab").find((t) => t.textContent === "Completed")!.click();
+    expect(page.$("#payments-table").textContent).toContain("Loading…");
+    await page.settle();
+    expect(page.$$("#payments-table tr")).toHaveLength(1);
+    expect(page.$("#payments-table").textContent).not.toContain("Loading…");
+  });
 });
 
 // ── Coupons ───────────────────────────────────────────────────────────────────

@@ -3202,11 +3202,19 @@ async function deleteCoupon(couponId) {
 
 // ── Payments ──────────────────────────────────────────────────────────────────
 let payFilter = "all";
+let paymentsLoad = 0;
 
+// The table always ends on rows, "No payments" or the error: a failed call
+// used to leave "Loading…" up for good, with the reason only in a toast.
 async function loadPayments() {
+  const load = ++paymentsLoad;
+  const tb = document.getElementById("payments-table");
+  tb.innerHTML = `<tr class="empty-row"><td colspan="9">Loading…</td></tr>`;
   try {
     const d = await call("adminListPayments", { limit: 100, statusFilter: payFilter });
-    const payments = d.payments;
+    // A later tab click owns the table now.
+    if (load !== paymentsLoad) return;
+    const payments = d.payments || [];
     // Totals per currency — a shekel payment is never added to a dollar one.
     let totalCompleted = 0;
     const byCurrency = {};
@@ -3227,14 +3235,13 @@ async function loadPayments() {
       document.getElementById("payment-stats").style.display = "none";
     }
 
-    const tb = document.getElementById("payments-table");
     if (payments.length === 0) {
       tb.innerHTML = `<tr class="empty-row"><td colspan="9">No payments</td></tr>`;
       return;
     }
     tb.innerHTML = payments.map(p => `<tr data-id="${esc(p.id)}">
-      <td class="td-mono" title="${esc(p.transactionId||"")}">${esc(p.id.slice(0,10))}…</td>
-      <td class="td-mono">${esc((p.uid||"—").slice(0,10))}…</td>
+      <td class="td-mono" title="${esc(p.transactionId||"")}">${esc(String(p.id).slice(0,10))}…</td>
+      <td class="td-mono">${esc(String(p.uid||"—").slice(0,10))}…</td>
       <td>${esc(p.packageId||"—")}${p.packageType ? ` <span class="tag">${esc(p.packageType)}</span>` : ""}</td>
       <td style="font-weight:600">${moneyIn(p.priceCents, p.currency)}</td>
       <td>${p.minutes ?? "—"} min</td>
@@ -3244,6 +3251,10 @@ async function loadPayments() {
       <td data-sort="${(p.completedAt) ?? ""}">${p.completedAt ? fmt(p.completedAt) : "—"}</td>
     </tr>`).join("");
   } catch (e) {
+    if (load !== paymentsLoad) return;
+    console.error("[payments]", e);
+    document.getElementById("payment-stats").style.display = "none";
+    tb.innerHTML = `<tr class="empty-row"><td colspan="9" style="color:var(--red)">Couldn't load payments: ${esc(e.message)}</td></tr>`;
     showToast("Failed to load payments: " + e.message, "error");
   }
 }

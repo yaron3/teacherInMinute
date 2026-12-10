@@ -1324,7 +1324,22 @@ export const adminListPayments = onCall(async (req) => {
       .limit(pageSize);
   }
 
-  const snap = await query.get();
+  let snap: FirebaseFirestore.QuerySnapshot;
+  try {
+    snap = await query.get();
+  } catch (err) {
+    // A status tab needs the (status, createdAt) index in
+    // firestore.indexes.json; until it is built Firestore refuses with
+    // FAILED_PRECONDITION, which reached the console as a bare "internal".
+    logger.error(`[admin] adminListPayments failed statusFilter=${statusFilter ?? "all"}`, err);
+    const missingIndex = (err as { code?: unknown }).code === 9;
+    throw new HttpsError(
+      missingIndex ? "failed-precondition" : "internal",
+      missingIndex
+        ? "This filter needs a Firestore index that is not built yet. Deploy firestore:indexes and try again in a few minutes."
+        : `Could not read payments: ${(err as Error).message ?? err}`
+    );
+  }
   const payments = snap.docs.map((d) => {
     const data = serializeDoc(d.data() as Record<string, unknown>);
     // Checkout is no longer PayPal-only: Braintree handles Apple Pay, Google
