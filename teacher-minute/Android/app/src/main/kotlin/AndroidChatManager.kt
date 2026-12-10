@@ -685,6 +685,7 @@ object AndroidChatManager {
                     ?: 75.0
             )
             .put("conversationType", snapshot.firstString("conversationType"))
+            .put("isDemo", snapshot.child("isDemo").value == true)
             // A live question always has its status, and ChatSessionService
             // reads a node without one as a stub left after the lesson ended.
             // Leaving it out made every live lesson read as ended the moment
@@ -784,6 +785,19 @@ object AndroidChatManager {
     fun markLeftLesson(questionId: String, role: String) {
         val write = lessonPresenceSide(questionId, role)
             .child("leftAt")
+            .setValue(ServerValue.TIMESTAMP)
+        Tasks.await(write, TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    }
+
+    /**
+     * Restamps this side's `beatAt`, on the server's clock. The other side
+     * takes a beat that stops moving as this side gone. See
+     * `PeerPresenceTracker` on the Swift side.
+     */
+    @JvmStatic
+    fun beatLessonPresence(questionId: String, role: String) {
+        val write = lessonPresenceSide(questionId, role)
+            .child("beatAt")
             .setValue(ServerValue.TIMESTAMP)
         Tasks.await(write, TIMEOUT_SECONDS, TimeUnit.SECONDS)
     }

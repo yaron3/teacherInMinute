@@ -14,13 +14,13 @@ import {
   INVITE_EXPIRY_SECONDS,
   QuestionDoc,
 } from "./types";
+import { DEMO_STUDENT_UID } from "./demoIds";
 
 const db = admin.database();
 const firestore = admin.firestore();
 
 // Identity of the simulated student. Must match the demo-student service's
 // defaults (DEMO_STUDENT_UID / DEMO_STUDENT_NAME) so both paths look the same.
-const DEMO_STUDENT_UID = "demo-student";
 const DEMO_STUDENT_NAME = "Demo Student";
 const DEMO_STUDENT_MINUTES = 120;
 

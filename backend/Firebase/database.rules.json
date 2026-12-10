@@ -48,6 +48,9 @@
           "lostAt": {
             ".validate": "newData.val() == now"
           },
+          "beatAt": {
+            ".validate": "newData.val() == now"
+          },
           "leftAt": {
             ".validate": "newData.val() == now && !data.exists()"
           },

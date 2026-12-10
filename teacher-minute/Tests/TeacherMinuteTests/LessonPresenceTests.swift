@@ -115,6 +115,79 @@ struct LessonPresenceTests {
     #expect(tracker.isGone(at: start.addingTimeInterval(1)))
   }
 
+  // MARK: A side whose beat goes quiet
+
+  @Test func aBeatIsRead() {
+    let reading = LessonPresenceReading(value: [
+      "connections": ["c1": true],
+      "beatAt": 1_700_000_000_000.0,
+    ] as [String: Any])
+
+    #expect(reading?.beatAt == 1_700_000_000_000)
+  }
+
+  @Test func aBeatThatStopsIsCutOffFromTheLastBeatSeen() {
+    var tracker = PeerPresenceTracker()
+    tracker.receive(LessonPresenceReading(isConnected: true, beatAt: 1), at: start)
+    tracker.checkSilence(at: start.addingTimeInterval(14))
+    #expect(tracker.lostSince == nil)
+
+    // Still connected as far as the server knows: only the beat gives it away.
+    tracker.checkSilence(at: start.addingTimeInterval(15))
+    #expect(tracker.lostSince == start)
+    #expect(tracker.secondsToReconnect(at: start.addingTimeInterval(15)) == 15)
+    #expect(tracker.isGone(at: start.addingTimeInterval(30)))
+  }
+
+  @Test func aBeatThatKeepsMovingIsNeverQuiet() {
+    var tracker = PeerPresenceTracker()
+    for second in stride(from: 0, through: 60, by: 5) {
+      let now = start.addingTimeInterval(TimeInterval(second))
+      tracker.receive(LessonPresenceReading(isConnected: true, beatAt: Double(second)), at: now)
+      tracker.checkSilence(at: now.addingTimeInterval(4))
+    }
+
+    #expect(tracker.lostSince == nil)
+  }
+
+  @Test func aBeatComingBackKeepsTheLesson() {
+    var tracker = PeerPresenceTracker()
+    tracker.receive(LessonPresenceReading(isConnected: true, beatAt: 1), at: start)
+    tracker.checkSilence(at: start.addingTimeInterval(20))
+    tracker.receive(LessonPresenceReading(isConnected: true, beatAt: 2), at: start.addingTimeInterval(22))
+
+    #expect(tracker.lostSince == nil)
+    #expect(!tracker.isGone(at: start.addingTimeInterval(60)))
+  }
+
+  @Test func aBeatDoesNotUndoADropTheServerSaw() {
+    var tracker = PeerPresenceTracker()
+    tracker.receive(LessonPresenceReading(isConnected: true, beatAt: 1), at: start)
+    tracker.receive(LessonPresenceReading(lostAt: 1, beatAt: 2), at: start.addingTimeInterval(3))
+
+    #expect(tracker.lostSince == start.addingTimeInterval(3))
+  }
+
+  @Test func aSideThatNeverBeatIsNeverQuiet() {
+    var tracker = PeerPresenceTracker()
+    tracker.receive(LessonPresenceReading(isConnected: true), at: start)
+    tracker.checkSilence(at: start.addingTimeInterval(600))
+
+    #expect(tracker.lostSince == nil)
+  }
+
+  @Test func aBeatMissedWhileThisSideCouldNotHearIsNotSilence() {
+    var tracker = PeerPresenceTracker()
+    tracker.receive(LessonPresenceReading(isConnected: true, beatAt: 1), at: start)
+    // This side was offline for a minute.
+    tracker.holdSilence(at: start.addingTimeInterval(60))
+    tracker.checkSilence(at: start.addingTimeInterval(61))
+
+    #expect(tracker.lostSince == nil)
+    tracker.checkSilence(at: start.addingTimeInterval(75))
+    #expect(tracker.lostSince == start.addingTimeInterval(60))
+  }
+
   @Test func nothingPublishedIsStillInTheLesson() {
     var tracker = PeerPresenceTracker()
     tracker.receive(nil, at: start)

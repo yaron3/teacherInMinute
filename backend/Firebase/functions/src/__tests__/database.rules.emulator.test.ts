@@ -324,8 +324,9 @@ describe("teacher keep-alive", () => {
 // ─── lesson presence ─────────────────────────────────────────────────────────
 //
 // Each side's app keeps its presence while a lesson runs: a connection entry
-// its disconnect handler removes, `lostAt` that handler stamps, and `leftAt` as
-// it leaves on purpose (functions/src/types.ts, LessonSidePresence). The lesson
+// its disconnect handler removes, `lostAt` that handler stamps, `beatAt` it
+// restamps every few seconds while it is still there, and `leftAt` as it
+// leaves on purpose (functions/src/types.ts, LessonSidePresence). The lesson
 // ends — and is billed — as of the first of those, so they must be the
 // server's clock, each side's own, and a leave cannot be moved once stamped.
 
@@ -362,9 +363,17 @@ describe.each(SHAPES)("lesson presence (%s)", (_name, people) => {
     }
   });
 
+  it("lets each side beat, on the server's clock, as often as it likes", async () => {
+    for (const [uid, role] of [[STUDENT, "student"], [TEACHER, "teacher"]]) {
+      await assertSucceeds(set(presence(uid, `${role}/beatAt`), serverTimestamp()));
+      await assertSucceeds(set(presence(uid, `${role}/beatAt`), serverTimestamp()));
+    }
+  });
+
   it("refuses a time from the phone's clock", async () => {
     await assertFails(set(presence(STUDENT, "student/leftAt"), Date.now()));
     await assertFails(set(presence(STUDENT, "student/lostAt"), 1_700_000_000_000));
+    await assertFails(set(presence(STUDENT, "student/beatAt"), Date.now()));
   });
 
   it("lets a side register the disconnect handler the server then runs", async () => {
@@ -392,6 +401,7 @@ describe.each(SHAPES)("lesson presence (%s)", (_name, people) => {
     await assertFails(set(presence(STUDENT, "teacher/leftAt"), serverTimestamp()));
     await assertFails(set(presence(TEACHER, "student/connections/c1"), true));
     await assertFails(set(presence(STUDENT, "teacher/lostAt"), serverTimestamp()));
+    await assertFails(set(presence(STUDENT, "teacher/beatAt"), serverTimestamp()));
   });
 
   it("refuses anything else under a side", async () => {

@@ -106,6 +106,13 @@
   .table-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow-x: auto; overflow-y: hidden; }
   .table-header { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .table-header h3 { font-size: .95rem; font-weight: 600; }
+  /* A table whose header folds it away (the Users page groups). */
+  details.table-wrap > summary { cursor: pointer; list-style: none; user-select: none; }
+  details.table-wrap > summary::-webkit-details-marker { display: none; }
+  details.table-wrap > summary h3::before { content: "▸"; display: inline-block; width: 1em; font-size: 1.1em; color: var(--muted2); transition: transform .15s; }
+  details.table-wrap[open] > summary h3::before { transform: rotate(90deg); }
+  details.table-wrap:not([open]) > summary { border-bottom: none; }
+  details.table-wrap > summary:hover h3 { color: var(--accent); }
   table { width: 100%; border-collapse: collapse; font-size: .8rem; }
   thead th { text-align: left; padding: 10px 16px; color: var(--muted2); font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; border-bottom: 1px solid var(--border); white-space: nowrap; }
   tbody tr { border-bottom: 1px solid rgba(42,47,69,.6); transition: background .1s; }
@@ -143,7 +150,13 @@
   .modal-foot { padding: 16px 24px; border-top: 1px solid var(--border); display: flex; gap: 10px; justify-content: flex-end; }
 
   /* ── Misc ── */
-  .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+  .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
+  .cond-builder { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+  .cond-head, .cond-row, .results-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .85rem; color: var(--muted2); }
+  .cond-head select, .cond-row select, .cond-row input { width: auto; }
+  .cond-row input[type=number] { width: 100px; }
+  .cond-join { min-width: 3.5em; font-size: .75rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+  .results-line { margin-bottom: 12px; }
   .toolbar input { max-width: 260px; }
   .section-gap { margin-bottom: 24px; }
   /* ── Live ── */
@@ -368,6 +381,24 @@
       <div class="two-col section-gap">
         <div>
           <div class="table-wrap">
+            <div class="table-header"><h3>🎓 Student Sign-up Method</h3></div>
+            <table><thead><tr><th data-nosort>Sign-up method</th><th data-nosort>All signed up</th><th data-nosort>Without demo</th></tr></thead>
+            <tbody id="signup-method-table"><tr class="empty-row"><td colspan="3">Loading…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div>
+          <div class="table-wrap">
+            <div class="table-header"><h3>❓ Questions <span style="color:var(--muted2);font-weight:400;font-size:.75rem">all time, demo users excluded</span></h3></div>
+            <table><thead><tr><th data-nosort>Outcome</th><th data-nosort>Count</th></tr></thead>
+            <tbody id="question-outcomes-table"><tr class="empty-row"><td colspan="2">Loading…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="two-col section-gap">
+        <div>
+          <div class="table-wrap">
             <div class="table-header"><h3>🔍 Searching Queue</h3></div>
             <table><thead><tr><th>Question ID</th><th>Topic</th><th>Waiting</th></tr></thead>
             <tbody id="searching-table"><tr class="empty-row"><td colspan="3">Loading…</td></tr></tbody>
@@ -457,20 +488,47 @@
         <button class="btn-ghost btn-sm" onclick="openCleanup()">🧹 Clean up anonymous</button>
         <button class="btn-ghost btn-sm" onclick="openDemoCleanup()">🧪 Clean demo data</button>
       </div>
-      <div class="table-wrap section-gap">
-        <div class="table-header"><h3>🎓 Students <span id="students-count" style="color:var(--muted2);font-weight:400"></span></h3></div>
+      <!-- Conditions on role, minutes and activity, combined all-or-any (USER_COND_FIELDS). -->
+      <div class="cond-builder">
+        <div class="cond-head">
+          <button class="btn-ghost btn-sm" onclick="addUserCond()">+ Add condition</button>
+          <span id="user-cond-mode-wrap" style="display:none">
+            <select id="user-cond-mode" onchange="renderUserConds(); filterUsers()">
+              <option value="all">Match all conditions (AND)</option>
+              <option value="any">Match any condition (OR)</option>
+            </select>
+            <button class="btn-ghost btn-sm" onclick="clearUserConds()">Clear conditions</button>
+          </span>
+          <span id="user-cond-hint">Filter by role, remaining or total minutes, last active, joined or empty email</span>
+        </div>
+        <div id="user-cond-rows"></div>
+      </div>
+      <div class="results-line">
+        <span id="users-match-count"></span>
+        <button class="btn-ghost btn-sm" id="users-select-matching" onclick="selectAllMatchingUsers()" disabled>Select all</button>
+      </div>
+      <!-- Each group folds away from its header; which are open is remembered (USER_GROUPS). -->
+      <details class="table-wrap section-gap user-group" id="students-group" open>
+        <summary class="table-header"><h3>🎓 Students <span id="students-count" style="color:var(--muted2);font-weight:400"></span></h3></summary>
         <table>
           <thead><tr><th data-nosort></th><th>Email</th><th>Display Name</th><th>Role</th><th>Remaining Min</th><th>Total Min</th><th>Joined</th><th title="Last time the app was open — not just the last explicit sign-in">Last Active</th><th>Status</th><th data-nosort>Actions</th></tr></thead>
           <tbody id="students-table"><tr class="empty-row"><td colspan="10">Loading…</td></tr></tbody>
         </table>
-      </div>
-      <div class="table-wrap">
-        <div class="table-header"><h3>🧑‍🏫 Teachers <span id="teachers-count" style="color:var(--muted2);font-weight:400"></span></h3></div>
+      </details>
+      <details class="table-wrap section-gap user-group" id="teachers-group" open>
+        <summary class="table-header"><h3>🧑‍🏫 Teachers <span id="teachers-count" style="color:var(--muted2);font-weight:400"></span></h3></summary>
         <table>
           <thead><tr><th data-nosort></th><th>Email</th><th>Display Name</th><th>Minutes Taught</th><th>Joined</th><th title="Last time the app was open — not just the last explicit sign-in">Last Active</th><th>Status</th><th data-nosort>Actions</th></tr></thead>
           <tbody id="teachers-table"><tr class="empty-row"><td colspan="8">Loading…</td></tr></tbody>
         </table>
-      </div>
+      </details>
+      <details class="table-wrap user-group" id="others-group" open>
+        <summary class="table-header"><h3>👤 Others <span id="others-count" style="color:var(--muted2);font-weight:400"></span> <span style="color:var(--muted2);font-weight:400;font-size:.75rem">no role chosen yet, or another role</span></h3></summary>
+        <table>
+          <thead><tr><th data-nosort></th><th>Email</th><th>Display Name</th><th>Role</th><th>Remaining Min</th><th>Total Min</th><th>Joined</th><th title="Last time the app was open — not just the last explicit sign-in">Last Active</th><th>Status</th><th data-nosort>Actions</th></tr></thead>
+          <tbody id="others-table"><tr class="empty-row"><td colspan="10">Loading…</td></tr></tbody>
+        </table>
+      </details>
     </div>
 
     <!-- ── Questions ── -->
@@ -935,6 +993,25 @@
 </div>
 
 <!-- ── Cleanup Modal ── -->
+<!-- Bulk user delete: one account per call, then a fresh check that each is gone (bulkDeleteUsers). -->
+<div class="modal-overlay" id="user-delete-modal">
+  <div class="modal" style="max-width:560px">
+    <div class="modal-head">
+      <h2 id="user-delete-title">Deleting users</h2>
+    </div>
+    <div class="modal-body">
+      <div id="user-delete-status" style="font-size:.9rem;font-weight:600"></div>
+      <div class="progress"><div id="user-delete-bar"></div></div>
+      <div id="user-delete-counts" style="font-size:.8rem;color:var(--muted2);margin-top:8px"></div>
+      <div id="user-delete-log" style="font-size:.78rem;margin-top:14px;max-height:260px;overflow-y:auto"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn-ghost btn-sm" id="user-delete-stop" onclick="userDeleteRun && (userDeleteRun.stopped = true, this.disabled = true, this.textContent = 'Stopping…')">Stop</button>
+      <button class="btn-primary btn-sm" id="user-delete-close" onclick="closeModal('user-delete-modal')" style="display:none">Close</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="cleanup-modal">
   <div class="modal" style="max-width:480px">
     <div class="modal-head">
@@ -1333,8 +1410,13 @@ const BUSY_LABELS = {
   adminSendPayoutMethodReminder: "Sending email", adminListPayoutNotices: "Loading reminders",
 };
 
+// The SDK gives up on a call after 70s by default, while the server goes on:
+// a bulk delete of 20 accounts takes ~130s, so the console thought it had
+// failed and never sent the rest. Wait as long as the longest function may run.
+const CALL_TIMEOUT_MS = 550_000;   // the functions' own limit is 540s
+
 function call(name, data = {}, { quiet = false } = {}) {
-  const request = fns.httpsCallable(name)(data).then(r => r.data);
+  const request = fns.httpsCallable(name, { timeout: CALL_TIMEOUT_MS })(data).then(r => r.data);
   if (quiet) return request;
   const id = ++busySeq;
   busyRequests.set(id, name);
@@ -1670,12 +1752,75 @@ function renderLive(d) {
 
 // ── Overview ─────────────────────────────────────────────────────────────────
 async function loadOverview(quiet = false) {
+  // Reads every account, so the 60s auto-refresh leaves it alone.
+  if (!quiet) loadSignupMethods();
   try {
     const d = await call("adminDashboardStatus", {}, { quiet });
     renderOverview(d);
   } catch (e) {
     showToast("Failed to load overview: " + e.message, "error");
   }
+}
+
+const SIGNUP_PROVIDER_LABELS = { password: "Email", "apple.com": "Apple", "google.com": "Google", phone: "Phone" };
+const SIGNUP_METHODS = ["Email", "Apple", "Google", "Email + Google"];
+let signupLoad = 0;
+
+/** "Email", "Google", "Email + Google"… for one account's provider ids. */
+function signupMethod(providers) {
+  return providers.map(p => SIGNUP_PROVIDER_LABELS[p] || p).sort().join(" + ") || "Unknown";
+}
+
+async function loadSignupMethods() {
+  const load = ++signupLoad;   // a newer load supersedes this one
+  const tb = document.getElementById("signup-method-table");
+  const note = (text) => { tb.innerHTML = `<tr class="empty-row"><td colspan="3">${esc(text)}</td></tr>`; };
+  try {
+    const users = [];
+    let pageToken = null;
+    do {
+      const d = await call("adminListUsers", pageToken ? { pageToken, limit: 1000 } : { limit: 1000 }, { quiet: true });
+      if (load !== signupLoad) return;
+      users.push(...(d.users || []));
+      pageToken = d.nextPageToken;
+    } while (pageToken);
+    renderSignupMethods(users, note);
+  } catch (e) {
+    if (load === signupLoad) note("Could not load: " + e.message);
+  }
+}
+
+/** Students who signed up; guests (anonymous accounts) are not counted. */
+function renderSignupMethods(users, note) {
+  const students = users.filter(u => u.role === "student" && !u.anonymous);
+  if (students.length === 0) return note("No signed-up students");
+  if (students.some(u => !u.providers)) return note("Deploy the admin functions to see sign-up methods");
+
+  const rows = new Map(SIGNUP_METHODS.map(m => [m, { all: 0, real: 0 }]));
+  for (const u of students) {
+    const method = signupMethod(u.providers);
+    if (!rows.has(method)) rows.set(method, { all: 0, real: 0 });
+    rows.get(method).all += 1;
+    if (!u.isDemoUser) rows.get(method).real += 1;
+  }
+  const real = students.filter(u => !u.isDemoUser).length;
+  document.getElementById("signup-method-table").innerHTML = [...rows]
+    .map(([method, n]) => `<tr><td>${esc(method)}</td><td>${n.all}</td><td>${n.real}</td></tr>`).join("")
+    + `<tr style="font-weight:600"><td>Total</td><td>${students.length}</td><td>${real}</td></tr>`;
+}
+
+/** Every question by where it ended up; "Still open" only when there are any. */
+function renderQuestionOutcomes(q) {
+  const open = q.searching + q.accepted + q.inProgress;
+  const rows = [
+    ["Sent", open + q.completed + q.cancelled + q.unanswered],
+    ["Completed", q.completed],
+    ["Cancelled", q.cancelled],
+    ["Unanswered", q.unanswered],
+    ...(open ? [["Still open", open]] : []),
+  ];
+  document.getElementById("question-outcomes-table").innerHTML =
+    rows.map(([label, n]) => `<tr><td>${label}</td><td>${n}</td></tr>`).join("");
 }
 
 function renderOverview(d) {
@@ -1725,6 +1870,7 @@ function renderOverview(d) {
   `;
 
   renderPurchaseWindows(d.purchases);
+  renderQuestionOutcomes(d.questions);
 
   document.getElementById("overview-stats").innerHTML = `
     <div class="stat-card stat-blue">
@@ -1947,23 +2093,139 @@ function filterUsers() {
 function renderUsers() {
   const q = document.getElementById("user-search").value.trim().toLowerCase();
   const demoFilter = document.getElementById("user-demo-filter").value;
+  const matchAny = document.getElementById("user-cond-mode").value === "any";
   const filtered = allUsers.filter(u =>
     (!q || (u.email||"").toLowerCase().includes(q)
         || (u.displayName||"").toLowerCase().includes(q)
         || u.uid.toLowerCase().includes(q))
-    && (demoFilter === "all" || (demoFilter === "demo") === Boolean(u.isDemoUser)));
+    && (demoFilter === "all" || (demoFilter === "demo") === Boolean(u.isDemoUser))
+    && matchesUserConds(u, matchAny));
 
-  // Everyone without the teacher role — students, guests, and accounts that
-  // never picked a role — is on the student side, where the Role column says which.
-  const teachers = filtered.filter(u => u.role === "teacher");
-  const students = filtered.filter(u => u.role !== "teacher");
-  renderUserTable("students", students, false);
-  renderUserTable("teachers", teachers, true);
+  userResults = filtered;
+  for (const key of USER_GROUPS) {
+    renderUserTable(key, filtered.filter(u => userGroup(u) === key), key === "teachers");
+  }
+  const n = filtered.length, total = allUsers.length;
+  document.getElementById("users-match-count").textContent =
+    n === total ? `${total} user${total === 1 ? "" : "s"}` : `${n} of ${total} users match`;
+  const btn = document.getElementById("users-select-matching");
+  btn.textContent = n === total ? `Select all ${n}` : `Select all ${n} matching`;
+  btn.disabled = n === 0;
+}
+
+/** Every user the search, demo filter and conditions let through, in all
+ *  three groups — folded ones included. */
+let userResults = [];
+
+/** Adds every matching user to the Users page selection, which the bulk bar
+ *  above the groups then acts on. */
+function selectAllMatchingUsers() {
+  const sel = selectionOf("users");
+  userResults.forEach(u => sel.add(u.uid));
+  refreshSelection("users");
+}
+
+// ── Users: conditions ─────────────────────────────────────────────────────────
+// Rows of field / operator / value, all ANDed or all ORed (no brackets, so a
+// mixed chain can't be misread). A row whose value is still blank filters nothing.
+const NUM_OPS = [[">", ">"], [">=", "≥"], ["<", "<"], ["<=", "≤"], ["=", "="]];
+const DAYS_OPS = [["more", "more than"], ["less", "less than"]];
+const USER_COND_FIELDS = {
+  role:       { label: "Role", ops: [["is", "is"], ["not", "is not"]],
+                choices: [["students", "student"], ["teachers", "teacher"], ["others", "no role / other"]] },
+  remaining:  { label: "Remaining min", ops: NUM_OPS, num: u => Number(u.remainingMinutes ?? 0) },
+  total:      { label: "Total min", ops: NUM_OPS, num: u => Number(u.totalMinutes ?? 0) },
+  // The same moment the Last Active column shows.
+  lastActive: { label: "Last active", ops: DAYS_OPS, days: u => u.lastActiveAt || u.lastSignIn },
+  joined:     { label: "Joined", ops: DAYS_OPS, days: u => u.createdAt },
+  // No value to fill in: the operator says it all.
+  email:      { label: "Email", ops: [["empty", "is empty"], ["set", "is not empty"]],
+                test: (u, op) => !(u.email || "").trim() === (op === "empty") },
+};
+let userConds = [];
+
+function newUserCond(field) {
+  const f = USER_COND_FIELDS[field];
+  return { field, op: f.ops[0][0], value: f.choices ? f.choices[0][0] : "" };
+}
+function addUserCond() { userConds.push(newUserCond("role")); renderUserConds(); filterUsers(); }
+function removeUserCond(i) { userConds.splice(i, 1); renderUserConds(); filterUsers(); }
+function clearUserConds() { userConds = []; renderUserConds(); filterUsers(); }
+function setUserCond(i, key, value) {
+  if (key === "field") { userConds[i] = newUserCond(value); renderUserConds(); }
+  else userConds[i][key] = value;
+  filterUsers();
+}
+
+function renderUserConds() {
+  const any = document.getElementById("user-cond-mode").value === "any";
+  document.getElementById("user-cond-mode-wrap").style.display = userConds.length ? "" : "none";
+  document.getElementById("user-cond-hint").style.display = userConds.length ? "none" : "";
+  const opts = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(l)}</option>`).join("");
+  const fields = Object.entries(USER_COND_FIELDS).map(([k, f]) => [k, f.label]);
+  document.getElementById("user-cond-rows").innerHTML = userConds.map((c, i) => {
+    const f = USER_COND_FIELDS[c.field];
+    const value = f.test ? ""
+      : f.choices
+      ? `<select onchange="setUserCond(${i},'value',this.value)">${opts(f.choices, c.value)}</select>`
+      : `<input type="number" min="0" step="any" placeholder="${f.days ? "days" : "minutes"}" value="${esc(c.value)}" oninput="setUserCond(${i},'value',this.value)">${f.days ? " days ago" : ""}`;
+    return `<div class="cond-row">
+      <span class="cond-join">${i === 0 ? "Where" : any ? "or" : "and"}</span>
+      <select onchange="setUserCond(${i},'field',this.value)">${opts(fields, c.field)}</select>
+      <select onchange="setUserCond(${i},'op',this.value)">${opts(f.ops, c.op)}</select>
+      ${value}
+      <button class="btn-icon" title="Remove condition" onclick="removeUserCond(${i})">✕</button>
+    </div>`;
+  }).join("");
+}
+
+/** true / false, or null when the row has no usable value yet. A user with
+ *  no date at all matches neither "more than" nor "less than". */
+function userCondMatches(c, u) {
+  const f = USER_COND_FIELDS[c.field];
+  if (f.test) return f.test(u, c.op);
+  if (f.choices) return (userGroup(u) === c.value) === (c.op === "is");
+  if (String(c.value).trim() === "") return null;
+  const n = Number(c.value);
+  if (!Number.isFinite(n)) return null;
+  if (f.num) {
+    const v = f.num(u);
+    return c.op === ">" ? v > n : c.op === ">=" ? v >= n : c.op === "<" ? v < n : c.op === "<=" ? v <= n : v === n;
+  }
+  const ms = f.days(u);
+  if (!ms) return false;
+  const days = (Date.now() - ms) / 864e5;
+  return c.op === "more" ? days > n : days < n;
+}
+
+function matchesUserConds(u, any) {
+  const results = userConds.map(c => userCondMatches(c, u)).filter(r => r !== null);
+  if (!results.length) return true;
+  return any ? results.some(Boolean) : results.every(Boolean);
+}
+
+/** The Users page's foldable groups. Guests sit with whichever role they
+ *  have; "others" is everyone who never picked a role, or has another one. */
+const USER_GROUPS = ["students", "teachers", "others"];
+function userGroup(u) {
+  return u.role === "student" ? "students" : u.role === "teacher" ? "teachers" : "others";
+}
+
+// Each group remembers whether it was left open or folded.
+for (const key of USER_GROUPS) {
+  const el = document.getElementById(`${key}-group`);
+  try {
+    const saved = localStorage.getItem(`timAdmin.usersGroup.${key}`);
+    if (saved !== null) el.open = saved === "open";
+  } catch { /* file:// or storage blocked */ }
+  el.addEventListener("toggle", () => {
+    try { localStorage.setItem(`timAdmin.usersGroup.${key}`, el.open ? "open" : "closed"); } catch { /* ignore */ }
+  });
 }
 
 function renderUserTable(key, users, teachers) {
   const tb = document.getElementById(`${key}-table`);
-  const total = allUsers.filter(u => (u.role === "teacher") === teachers).length;
+  const total = allUsers.filter(u => userGroup(u) === key).length;
   document.getElementById(`${key}-count`).textContent =
     users.length === total ? `(${total})` : `(${users.length} of ${total})`;
   if (users.length === 0) {
@@ -1997,13 +2259,21 @@ function renderUserTable(key, users, teachers) {
 
 // ── User bulk actions ─────────────────────────────────────────────────────────
 /** Deletes `uids` a chunk per call so a long list shows progress and never
- *  meets the function timeout. Returns the per-account results. */
+ *  meets the function timeout. Returns the per-account results. An account
+ *  takes ~6s to purge, so a chunk of 5 moves the progress about every 30s
+ *  (the server takes up to 20). A failed call stops the run; the error then
+ *  carries `results`, the accounts already handled. */
 async function deleteInChunks(uids, extra, onProgress) {
-  const CHUNK = 20;
+  const CHUNK = 5;
   const results = [];
   for (let i = 0; i < uids.length; i += CHUNK) {
-    const d = await call("adminBulkDeleteUsers", { uids: uids.slice(i, i + CHUNK), ...extra });
-    results.push(...d.results);
+    try {
+      const d = await call("adminBulkDeleteUsers", { uids: uids.slice(i, i + CHUNK), ...extra });
+      results.push(...d.results);
+    } catch (e) {
+      e.results = results;
+      throw e;
+    }
     onProgress(Math.min(i + CHUNK, uids.length), uids.length);
   }
   return results;
@@ -2059,10 +2329,24 @@ async function toggleDemoFromDetail(uid, isDemo) {
   if (payoutScan && document.getElementById("page-payouts").classList.contains("active")) scanPayouts();
 }
 
-/** A user is selectable in whichever of the two tables holds them. */
+/** The three user tables share one selection (`selectKey: "users"`). */
 function forgetUserSelection(uid) {
-  selectionOf("students").delete(uid);
-  selectionOf("teachers").delete(uid);
+  selectionOf("users").delete(uid);
+}
+
+/** The selected users as CSV, from the data rather than a table — the three
+ *  groups have different columns, and some selected users may be filtered out. */
+function usersCsv(ids) {
+  const iso = ms => ms ? new Date(ms).toISOString() : "";
+  const lines = [["id", "email", "display name", "role", "guest", "remaining min", "total min", "joined", "last active", "demo", "disabled"]];
+  for (const uid of ids) {
+    const u = allUsers.find(x => x.uid === uid);
+    if (!u) { lines.push([uid]); continue; }
+    lines.push([u.uid, u.email || "", u.displayName || "", u.role || "", u.anonymous ? "yes" : "",
+      u.role === "teacher" ? "" : u.remainingMinutes ?? "", u.totalMinutes ?? "",
+      iso(u.createdAt), iso(u.lastActiveAt || u.lastSignIn), u.isDemoUser ? "yes" : "", u.disabled ? "yes" : ""]);
+  }
+  return lines.map(l => l.map(csvField).join(",")).join("\n");
 }
 
 async function bulkDeleteUsers(uids) {
@@ -2071,18 +2355,120 @@ async function bulkDeleteUsers(uids) {
     const u = allUsers.find(x => x.uid === uid);
     return "• " + (u?.email || u?.displayName || uid);
   }).join("\n");
-  if (!confirm(`Delete ${uids.length} user${uids.length === 1 ? "" : "s"}?\n\n${labels}${uids.length > 5 ? `\n…and ${uids.length - 5} more` : ""}\n\nRemoves each account and all its data. This cannot be undone. Anyone in a lesson or search is skipped.`)) return;
-  try {
-    const results = await deleteInChunks(uids, {}, (done, total) => showToast(`Deleting… ${done}/${total}`));
-    const { msg, failed } = summarizeDeletes(results);
-    results.filter(r => r.status === "deleted").forEach(r => forgetUserSelection(r.uid));
-    showToast(msg, failed ? "error" : "success");
-    loadUsers();
-  } catch (e) {
-    showToast("Delete failed: " + e.message, "error");
-    loadUsers();
+  if (userDeleteRun) {
+    openModal("user-delete-modal");
+    showToast("A delete is already running", "error");
+    return;
   }
+  if (!confirm(`Delete ${uids.length} user${uids.length === 1 ? "" : "s"}?\n\n${labels}${uids.length > 5 ? `\n…and ${uids.length - 5} more` : ""}\n\nRemoves each account and all its data. This cannot be undone. Anyone in a lesson or search is skipped.`)) return;
+
+  const run = userDeleteRun = { stopped: false };
+  const $ = id => document.getElementById(id);
+  const name = uid => { const u = allUsers.find(x => x.uid === uid); return u?.email || u?.displayName || uid; };
+  const outcome = new Map();   // uid → { status, reason } from its own call
+  const plural = n => `${n} user${n === 1 ? "" : "s"}`;
+  const status = text => { $("user-delete-status").textContent = text; };
+  const counts = () => {
+    const by = s => [...outcome.values()].filter(r => r.status === s).length;
+    $("user-delete-counts").textContent = `Deleted ${by("deleted")} · skipped ${by("skipped")} · failed ${by("failed")}`;
+  };
+  const log = (uid, r) => {
+    const ok = r.status === "deleted";
+    const line = document.createElement("div");
+    line.style.color = ok ? "var(--muted2)" : "var(--red)";
+    line.textContent = `${ok ? "✓" : r.status === "skipped" ? "–" : "✕"} ${name(uid)}${ok ? "" : ` — ${r.status}: ${r.reason || "unknown"}`}`;
+    $("user-delete-log").prepend(line);
+  };
+
+  $("user-delete-title").textContent = `Deleting ${plural(uids.length)}`;
+  $("user-delete-log").innerHTML = "";
+  $("user-delete-counts").textContent = "";
+  $("user-delete-bar").style.width = "0";
+  Object.assign($("user-delete-stop"), { disabled: false, textContent: "Stop" }).style.display = "";
+  $("user-delete-close").style.display = "none";
+  openModal("user-delete-modal");
+
+  /** One call per account, DELETE_PARALLEL calls in flight; Stop lets the
+   *  calls already sent finish and sends no more. */
+  async function pass(list, verb) {
+    let next = 0, done = 0;
+    status(`${verb} 0 of ${list.length}…`);
+    const worker = async () => {
+      while (!run.stopped && next < list.length) {
+        const uid = list[next++];
+        let r;
+        try {
+          const d = await call("adminBulkDeleteUsers", { uids: [uid] }, { quiet: true });
+          r = d.results?.[0] || { status: "failed", reason: "no answer from the server" };
+        } catch (e) {
+          r = { status: "failed", reason: e.message };
+        }
+        outcome.set(uid, r);
+        log(uid, r);
+        done += 1;
+        $("user-delete-bar").style.width = `${Math.round(done / list.length * 100)}%`;
+        status(`${verb} ${done} of ${list.length}…`);
+        counts();
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(DELETE_PARALLEL, list.length) }, worker));
+  }
+
+  /** The uids Firebase Auth still holds, from a fresh full listing; null if
+   *  the listing failed. */
+  async function stillThere() {
+    if ((await loadUsers()) == null) return null;
+    const have = new Set(allUsers.map(u => u.uid));
+    return uids.filter(uid => have.has(uid));
+  }
+
+  let left = null;
+  try {
+    await pass(uids, "Deleting");
+    status("Checking that every account is gone…");
+    left = await stillThere();
+    // Anything still there that wasn't refused on purpose gets one more try.
+    const retry = (left || []).filter(uid => outcome.has(uid) && outcome.get(uid).status !== "skipped");
+    if (!run.stopped && retry.length) {
+      await pass(retry, "Retrying");
+      status("Checking again…");
+      left = await stillThere();
+    }
+  } finally {
+    userDeleteRun = null;
+    $("user-delete-stop").style.display = "none";
+    $("user-delete-close").style.display = "";
+  }
+
+  if (left === null) {
+    status("Could not reload the user list to check the result — press Refresh on the Users page.");
+    return;
+  }
+  const leftSet = new Set(left);
+  uids.filter(uid => !leftSet.has(uid)).forEach(forgetUserSelection);
+  renderUsers();
+  $("user-delete-bar").style.width = "100%";
+  const gone = uids.length - left.length;
+  if (!left.length) {
+    status(`✓ All ${plural(uids.length)} deleted — checked against Firebase Auth`);
+    showToast(`Deleted all ${plural(uids.length)}`);
+    return;
+  }
+  status(`${gone} of ${uids.length} deleted. ${plural(left.length)} still exist${left.length === 1 ? "s" : ""}${run.stopped ? " (stopped)" : ""}:`);
+  $("user-delete-log").innerHTML = left.map(uid => {
+    const r = outcome.get(uid);
+    const why = !r ? "not attempted — stopped first"
+      : r.status === "deleted" ? "reported deleted but still listed"
+      : `${r.status}: ${r.reason || "unknown"}`;
+    return `<div style="color:var(--red)">✕ ${esc(name(uid))} — ${esc(why)}</div>`;
+  }).join("");
+  showToast(`${gone} deleted, ${left.length} still exist`, "error");
 }
+
+/** The bulk delete in progress, so Stop can reach it. */
+let userDeleteRun = null;
+/** Calls in flight at once. Each still deletes exactly one account. */
+const DELETE_PARALLEL = 3;
 
 let emailUids = [];
 /** Opens the email form for `uids`. Users not loaded on the Users page are
@@ -2284,7 +2670,9 @@ async function runCleanup() {
     showToast(msg, failed ? "error" : "success");
     if (allUsers.length) loadUsers();
   } catch (e) {
-    showToast("Cleanup stopped: " + e.message, "error");
+    const done = e.results || [];
+    showToast((done.length ? `${summarizeDeletes(done).msg}, then stopped: ` : "Cleanup stopped: ") + e.message, "error");
+    if (done.length && allUsers.length) loadUsers();
   } finally {
     btn.disabled = false;
   }
@@ -4644,34 +5032,27 @@ async function sendInboxMessage() {
 
 let supportRequests = [], couponRows = [];
 
+/** The Users page groups share one selection and one bulk bar. */
+const USER_TABLE = { keepHidden: true, selectKey: "users", csv: usersCsv, actions: [
+  { label: "📧 Email", fn: ids => openBulkEmail(ids) },
+  { label: "✉ In-app message", fn: ids => openInboxMessage(ids) },
+  { label: "🔔 Push", fn: ids => openBulkPush(ids) },
+  { label: "🧪 Mark as demo", fn: ids => setDemoUsers(ids, true) },
+  { label: "Unmark demo", fn: ids => setDemoUsers(ids, false) },
+  { label: "Delete selected", danger: true, fn: bulkDeleteUsers },
+] };
+
 /** Bulk actions per table, beyond Copy IDs / Export CSV. `keepHidden` keeps a
- *  selection through a search that hides the row (the Users page search). */
+ *  selection through a search that hides the row (the Users page search).
+ *  Tables with the same `selectKey` share one selection and bulk bar, which
+ *  sits above the first of them; `csv` exports from data instead of cells. */
 const TABLES = {
   "searching-table": {},
   "online-teachers-table": { actions: [{ label: "Go offline", fn: bulkGoOffline }] },
   "active-lessons-table": {},
-  "students-table": {
-    keepHidden: true,
-    actions: [
-      { label: "📧 Email", fn: ids => openBulkEmail(ids) },
-      { label: "✉ In-app message", fn: ids => openInboxMessage(ids) },
-      { label: "🔔 Push", fn: ids => openBulkPush(ids) },
-      { label: "🧪 Mark as demo", fn: ids => setDemoUsers(ids, true) },
-      { label: "Unmark demo", fn: ids => setDemoUsers(ids, false) },
-      { label: "Delete selected", danger: true, fn: bulkDeleteUsers },
-    ],
-  },
-  "teachers-table": {
-    keepHidden: true,
-    actions: [
-      { label: "📧 Email", fn: ids => openBulkEmail(ids) },
-      { label: "✉ In-app message", fn: ids => openInboxMessage(ids) },
-      { label: "🔔 Push", fn: ids => openBulkPush(ids) },
-      { label: "🧪 Mark as demo", fn: ids => setDemoUsers(ids, true) },
-      { label: "Unmark demo", fn: ids => setDemoUsers(ids, false) },
-      { label: "Delete selected", danger: true, fn: bulkDeleteUsers },
-    ],
-  },
+  "students-table": USER_TABLE,
+  "teachers-table": USER_TABLE,
+  "others-table": USER_TABLE,
   "questions-table": {},
   "lessons-table": {},
   "pricing-table": {},
@@ -4686,8 +5067,10 @@ const TABLES = {
 
 const selections = {};   // table key → Set of row ids
 const sortState = {};    // tbody id → { col, dir }
-const tableKey = tbodyId => tbodyId.replace(/-table$/, "");
+const tableKey = tbodyId => TABLES[tbodyId]?.selectKey ?? tbodyId.replace(/-table$/, "");
 function selectionOf(key) { return selections[key] ??= new Set(); }
+/** The tbodies whose rows one selection covers, in page order. */
+const tbodiesOf = key => Object.keys(TABLES).filter(id => tableKey(id) === key).map(id => document.getElementById(id));
 
 function cellKey(cell) {
   if (!cell) return null;
@@ -4759,7 +5142,7 @@ function ensureBulkBar(key, tbody) {
     b.onclick = () => a.fn([...selectionOf(key)]);
     bar.appendChild(b);
   }
-  for (const [label, fn] of [["Copy IDs", () => copySelectedIds(key)], ["Export CSV", () => exportSelectedCsv(key, tbody)], ["Clear", () => clearTableSelection(key, tbody)]]) {
+  for (const [label, fn] of [["Copy IDs", () => copySelectedIds(key)], ["Export CSV", () => exportSelectedCsv(key)], ["Clear", () => clearTableSelection(key)]]) {
     const b = document.createElement("button");
     b.className = "btn-ghost btn-sm";
     b.textContent = label;
@@ -4780,7 +5163,7 @@ function enhanceTable(tbody) {
   if (!headRow.cells[0]?.classList.contains("select-cell")) {
     const th = document.createElement("th");
     th.className = "select-cell";
-    th.innerHTML = `<input type="checkbox" class="select-all" id="${key}-select-all" title="Select all shown">`;
+    th.innerHTML = `<input type="checkbox" class="select-all" id="${tbody.id}-select-all" title="Select all shown">`;
     headRow.prepend(th);
   }
   markSortable(table);
@@ -4799,28 +5182,49 @@ function enhanceTable(tbody) {
     }
   }
   if (!cfg.keepHidden) [...sel].forEach(id => { if (!ids.includes(id)) sel.delete(id); });
+  syncChecks(tbody, sel);
+  applySort(tbody);
+  updateBulkBar(key);
+}
+
+/** Ticks the row boxes of `tbody` that `sel` holds, and only those. */
+function syncChecks(tbody, sel) {
   for (const box of tbody.querySelectorAll(".row-select")) {
     box.checked = sel.has(box.dataset.id);
     box.closest("tr").classList.toggle("selected", box.checked);
   }
-  applySort(tbody);
-  updateBulkBar(key, tbody);
+}
+
+/** After the selection changed in code: re-ticks every table it covers. */
+function refreshSelection(key) {
+  const sel = selectionOf(key);
+  tbodiesOf(key).forEach(tb => syncChecks(tb, sel));
+  updateBulkBar(key);
 }
 
 function shownIds(tbody) {
   return [...tbody.querySelectorAll(".row-select")].map(b => b.dataset.id);
 }
 
-function updateBulkBar(key, tbody) {
+function updateBulkBar(key) {
   const sel = selectionOf(key);
-  const bar = ensureBulkBar(key, tbody);
+  const tbodies = tbodiesOf(key);
+  const bar = ensureBulkBar(key, tbodies[0]);
   bar.classList.toggle("show", sel.size > 0);
-  document.getElementById(`${key}-selected-count`).textContent = `${sel.size} selected`;
-  const shown = shownIds(tbody);
-  const shownSelected = shown.filter(id => sel.has(id)).length;
-  const all = document.getElementById(`${key}-select-all`);
-  all.checked = shown.length > 0 && shownSelected === shown.length;
-  all.indeterminate = shownSelected > 0 && shownSelected < shown.length;
+  // Selected rows a search (or the conditions) now hides still get the actions — say how many.
+  // From the rows, not their checkboxes, which arrive a moment after a render.
+  const inView = new Set(tbodies.flatMap(tb => [...tb.querySelectorAll("tr[data-id]")].map(r => r.dataset.id)));
+  const hidden = [...sel].filter(id => !inView.has(id)).length;
+  document.getElementById(`${key}-selected-count`).textContent =
+    `${sel.size} selected` + (hidden ? ` · ${hidden} not in the current results` : "");
+  for (const tb of tbodies) {
+    const all = document.getElementById(`${tb.id}-select-all`);
+    if (!all) continue;   // that table is not enhanced yet
+    const shown = shownIds(tb);
+    const shownSelected = shown.filter(id => sel.has(id)).length;
+    all.checked = shown.length > 0 && shownSelected === shown.length;
+    all.indeterminate = shownSelected > 0 && shownSelected < shown.length;
+  }
 }
 
 document.addEventListener("change", e => {
@@ -4839,13 +5243,12 @@ document.addEventListener("change", e => {
       b.closest("tr").classList.toggle("selected", box.checked);
     }
   } else return;
-  updateBulkBar(key, tbody);
+  updateBulkBar(key);
 });
 
-function clearTableSelection(key, tbody) {
+function clearTableSelection(key) {
   selectionOf(key).clear();
-  tbody.querySelectorAll(".row-select").forEach(b => { b.checked = false; b.closest("tr").classList.remove("selected"); });
-  updateBulkBar(key, tbody);
+  refreshSelection(key);
 }
 
 function copySelectedIds(key) {
@@ -4873,15 +5276,17 @@ function tableCsv(tbody, ids) {
   return lines.map(l => l.map(csvField).join(",")).join("\n");
 }
 
-function exportSelectedCsv(key, tbody) {
+function exportSelectedCsv(key) {
   const ids = selectionOf(key);
-  const csv = tableCsv(tbody, ids);
+  const tbody = tbodiesOf(key)[0];
+  const custom = TABLES[tbody.id].csv;
+  const csv = custom ? custom([...ids]) : tableCsv(tbody, ids);
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
   a.download = `${key}-${new Date().toISOString().slice(0, 10)}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  const shown = shownIds(tbody).filter(id => ids.has(id)).length;
+  const shown = custom ? ids.size : shownIds(tbody).filter(id => ids.has(id)).length;
   showToast(`Exported ${shown} row${shown === 1 ? "" : "s"}` + (shown < ids.size ? ` (${ids.size - shown} hidden by the search were left out)` : ""));
 }
 

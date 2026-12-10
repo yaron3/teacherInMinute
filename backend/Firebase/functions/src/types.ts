@@ -151,6 +151,11 @@ export interface LessonSidePresence {
   /** Unix ms, server clock, of this side's connection last dropping. Written by
    *  the disconnect handler; only meaningful while no connection remains. */
   lostAt?: number;
+  /** Unix ms, server clock, of this side's app last saying it is still there.
+   *  Restamped every few seconds, so the other side notices an app that went
+   *  silent without the server having seen its connection drop. Absent from
+   *  apps from before it existed. */
+  beatAt?: number;
   /** Unix ms, server clock, of this side leaving the lesson on purpose. */
   leftAt?: number;
 }

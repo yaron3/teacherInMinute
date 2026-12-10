@@ -9798,6 +9798,20 @@
       },
       "valueType": "STRING"
     },
+    "demo_question_earnings": {
+      "defaultValue": {
+        "value": "Demo question - no earnings"
+      },
+      "conditionalValues": {
+        "Hebrew": {
+          "value": "שאלת הדגמה - ללא תשלום"
+        },
+        "HebrewApp": {
+          "value": "שאלת הדגמה - ללא תשלום"
+        }
+      },
+      "valueType": "STRING"
+    },
     "live_earnings": {
       "defaultValue": {
         "value": "Live Earnings"
@@ -16634,6 +16648,41 @@
           "value": "התלמיד/ה לא אישר/ה וידאו."
         }
       },
+      "valueType": "STRING"
+    },
+    "important_show_box_message": {
+      "defaultValue": {
+        "value": "false"
+      },
+      "description": "Shows the important message box over every screen of both apps, before and after sign-in. Target one app or version with conditions (app.id, app.version).",
+      "valueType": "BOOLEAN"
+    },
+    "important_message_title": {
+      "defaultValue": {
+        "value": ""
+      },
+      "description": "The important message's title. Set the Hebrew under both Hebrew and HebrewApp.",
+      "valueType": "STRING"
+    },
+    "important_message_body": {
+      "defaultValue": {
+        "value": ""
+      },
+      "description": "The important message's text. \\n starts a new line. Set the Hebrew under both Hebrew and HebrewApp.",
+      "valueType": "STRING"
+    },
+    "important_message_url": {
+      "defaultValue": {
+        "value": ""
+      },
+      "description": "Empty: an OK button, and a dismissed important_message_id is not shown on that device again. A URL: forced update - Update opens it and the box cannot be dismissed. Pair with an app.version condition so updated apps stop showing it.",
+      "valueType": "STRING"
+    },
+    "important_message_id": {
+      "defaultValue": {
+        "value": ""
+      },
+      "description": "Names the important message, the same in every language (e.g. 2026-12-board-snap). OK records this id as shown on the device; a new message needs a new id. Empty: the title and body stand in for it.",
       "valueType": "STRING"
     }
   },

@@ -45,6 +45,10 @@ enum AnalyticsEvent {
     static let otherAppAccountRefused  = "other_app_account_refused"
     /// They took the welcome screen's link to the store page of their app.
     static let otherAppDownloadOpened  = "other_app_download_opened"
+    /// The Remote Config important message (`message_id`) was dismissed with OK.
+    static let importantMessageDismissed = "important_message_dismissed"
+    /// A forced important message's button opened its URL (`host`).
+    static let importantMessageURLOpened = "important_message_url_opened"
     /// The side menu's Share handed a link to the share sheet: one of the two
     /// apps, or the website.
     static let appShareOpened          = "app_share_opened"
@@ -194,6 +198,7 @@ enum AnalyticsScreen {
     static let notificationExplainer = "notification_explainer"
     static let documentsSuggestion   = "documents_suggestion"
     static let contactSupportPreview = "contact_support_preview"
+    static let importantMessage      = "important_message"
 }
 
 /// A screen on view, as `.trackScreen` recorded it. See

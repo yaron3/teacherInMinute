@@ -39,6 +39,21 @@ enum RemoteConfigKey: String {
     /// How many seconds a student's leave to draw on the board lasts after
     /// their last stroke. A number; 60 when missing.
     case boardDrawPermissionSeconds = "board_draw_permission_seconds"
+    /// The important message shown over the app, before and after sign-in
+    /// (`ImportantMessageViewModel`). Off, or missing, shows nothing.
+    case importantShowBoxMessage = "important_show_box_message"
+    /// Its title and body. Hebrew comes from the `Hebrew` / `HebrewApp`
+    /// conditional values, as for every other string.
+    case importantMessageTitle = "important_message_title"
+    case importantMessageBody = "important_message_body"
+    /// Empty: the message has an OK button, and once dismissed its id is not
+    /// shown on that device again. A URL: a forced update — the button opens
+    /// the URL and the message cannot be dismissed.
+    case importantMessageURL = "important_message_url"
+    /// Names the message, the same in every language: OK records this id as
+    /// shown. A new message needs a new id; when empty, the title and body
+    /// stand in for it.
+    case importantMessageID = "important_message_id"
 }
 
 enum RemoteConfigLaunchError: LocalizedError {
@@ -193,6 +208,25 @@ final class RemoteConfigService {
         }
     }
 
+    /// Fetches and activates if the cached values are older than the minimum
+    /// fetch interval, as when the app comes back to the foreground. Unlike
+    /// `refresh()` it leaves the language signal alone and does not go to the
+    /// server while the cache is fresh.
+    func fetchIfStale() async {
+        await ready()
+        do {
+            let status = try await RemoteConfig.remoteConfig().fetchAndActivate()
+            RemoteConfigLocalizationService.invalidateCache()
+            #if os(Android)
+            Self.logFetchState(RemoteConfig.remoteConfig(), context: "fetchIfStale", activateStatus: status)
+            #else
+            _ = status
+            #endif
+        } catch {
+            logger.error("[RemoteConfig] fetchIfStale failed: \(error.localizedDescription)")
+        }
+    }
+
     /// Force-fetches and activates, then reports how many keys the server
     /// returned. `refresh()` already bypasses `minimumFetchInterval`; the count
     /// is what lets debug tooling confirm a freshly published template actually
@@ -318,6 +352,17 @@ final class RemoteConfigService {
 #if DEBUG
         guard UserDefaults.standard.object(forKey: "rcOverride.\(key)") != nil else { return nil }
         return UserDefaults.standard.bool(forKey: "rcOverride.\(key)")
+#else
+        return nil
+#endif
+    }
+
+    /// The text counterpart of `debugBoolOverride`: `-rcOverride.<key> <text>`
+    /// for one launch of a Debug build. Read only where a caller asks for it,
+    /// not in `getString`, which every localized string passes through.
+    static func debugStringOverride(_ key: String) -> String? {
+#if DEBUG
+        UserDefaults.standard.string(forKey: "rcOverride.\(key)")
 #else
         return nil
 #endif

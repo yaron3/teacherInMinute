@@ -81,6 +81,8 @@ struct ChatSessionDetails: Equatable {
   /// What the teacher is paid per billed minute, as published by `startLesson`.
   /// Zero for a lesson from before fixed rates, which falls back to the share.
   var teacherRatePerMinuteCents: Int = 0
+  /// A practice run with the simulated student: the teacher earns nothing.
+  var isDemo: Bool = false
 }
 
 /// The room and token one participant joins the lesson's media with.
@@ -897,6 +899,25 @@ final class ChatSessionService {
 #endif
   }
 
+  /// Restamps this side's `beatAt`, on the server's clock: the other side
+  /// takes a beat that stops moving as this side gone, however long the server
+  /// takes to notice its connection is dead. See `PeerPresenceTracker`.
+  func beat(role: String) async throws {
+#if os(Android)
+    try await Task.detached(priority: .utility) {
+      try AndroidChatBridge.beatLessonPresence(questionId: self.questionId, role: role)
+    }.value
+#else
+    let beatAtRef = presenceRef.child(role).child("beatAt")
+    try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+      beatAtRef.setValue(FirebaseDatabase.ServerValue.timestamp()) { error, _ in
+        if let error { cont.resume(throwing: error); return }
+        cont.resume(returning: ())
+      }
+    }
+#endif
+  }
+
   /// Follows both sides' presence as it changes, keyed by role. Android reads
   /// it on a timer instead — see `fetchPresence`.
   func startPresenceListening(onUpdate: @escaping ([String: LessonPresenceReading]) -> Void) {
@@ -1204,7 +1225,8 @@ final class ChatSessionService {
       minutesDeadlineAt: normalizedMilliseconds(doubleValue(dict["minutesDeadlineAt"]) ?? 0),
       conversationType: firstString(in: dict, keys: ["conversationType"]),
       startedAt: normalizedMilliseconds(doubleValue(dict["startedAt"]) ?? 0),
-      teacherRatePerMinuteCents: intValue(dict["teacherRatePerMinuteCents"]) ?? 0
+      teacherRatePerMinuteCents: intValue(dict["teacherRatePerMinuteCents"]) ?? 0,
+      isDemo: dict["isDemo"] as? Bool ?? false
     )
   }
 
@@ -1357,6 +1379,10 @@ protocol ChatSessionViewModeling: AnyObject {
   var isBoardDrawDeclined: Bool { get }
   /// The student has asked to draw, and this teacher has not answered.
   var hasPendingBoardDrawRequest: Bool { get }
+  /// An ask to draw could be answered now: the lesson is still on, and neither
+  /// side is cut off. False closes the ask, so it never waits on a teacher who
+  /// is not there.
+  var isBoardDrawAskAvailable: Bool { get }
   /// Student: asks the teacher for leave to draw.
   func requestBoardDrawPermission()
   /// Teacher: answers the student's ask.
@@ -1526,6 +1552,7 @@ extension ChatSessionViewModeling {
   var boardDrawRequestState: BoardDrawRequestState { .none }
   var isBoardDrawDeclined: Bool { false }
   var hasPendingBoardDrawRequest: Bool { false }
+  var isBoardDrawAskAvailable: Bool { true }
   func requestBoardDrawPermission() {}
   func answerBoardDrawRequest(approve: Bool) {}
   func acknowledgeBoardDrawDeclined() {}
@@ -2210,6 +2237,9 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
   }
   var primaryAmountSubtitle: String {
     if isTeacherRole {
+      if details?.isDemo == true {
+        return LocalizationSupport.localized("Demo question - no earnings")
+      }
       if teacherRatePerMinuteCents > 0 {
         return String(
           format: LocalizationSupport.localized("Your rate: %@ per minute"),
@@ -2333,6 +2363,18 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
   private var selfConnectionTask: Task<Void, Never>?
   /// This side's leave has been stamped — see `markLeavingLesson`.
   private var hasStampedLeave = false
+  /// This side's beat — see `beatIfDue`. When it was last sent, and whether
+  /// that write is still on its way.
+  private var lastBeatSentAt: Date?
+  private var isBeatInFlight = false
+  /// The database refused a beat: rules from before beats, or a lesson the
+  /// backend has already removed. Not tried again in this lesson.
+  private var isBeatRefused = false
+  private var hasLoggedBeatFailure = false
+  /// When `checkPeerSilence` last ran, to tell a suspended app from a quiet peer.
+  private var lastSilenceCheckAt: Date?
+  /// Android: when the polling loop last got a presence reading through.
+  private var lastPresenceReadAt: Date?
   /// Presence writes, chained so they land in the order they were made: a stop
   /// must not overtake the start it undoes.
   private var presenceWrite: Task<Void, Never>?
@@ -2535,6 +2577,7 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
             mediaDeviceStates = mediaState
           }
           if let presence {
+            lastPresenceReadAt = Date()
             receivePeerPresence(presence)
           }
         } catch {
@@ -2681,7 +2724,8 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
     let teacherCents = teacherRatePerMinuteCents > 0
       ? elapsedMinutes * Double(teacherRatePerMinuteCents)
       : grossCents * (teacherSharePercent / 100.0)
-    let cents = isTeacherRole ? teacherCents : grossCents
+    let earnedCents = details?.isDemo == true ? 0 : teacherCents
+    let cents = isTeacherRole ? earnedCents : grossCents
     return currencyText(cents: max(0, cents))
   }
 
@@ -2813,8 +2857,13 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
     return boardDrawAllowedUntil > Date()
   }
 
+  var isBoardDrawAskAvailable: Bool {
+    !isLeaving && !hasHandledSessionEnd && !hasReportedLessonEnd
+      && selfLostSince == nil && peerPresence.lostSince == nil && !peerPresence.hasLeft
+  }
+
   func requestBoardDrawPermission() {
-    guard !isTeacherRole, boardDrawRequestState != .pending, !hasReportedLessonEnd else { return }
+    guard !isTeacherRole, boardDrawRequestState != .pending, isBoardDrawAskAvailable else { return }
     let requestId = UUID().uuidString
     ownBoardDrawRequestId = requestId
     boardDrawRequestState = .pending
@@ -2853,7 +2902,26 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
     isBoardDrawDeclined = false
   }
 
+  /// Drops asks to draw that can no longer be answered. The student's own ask
+  /// goes as soon as either side is cut off: the teacher may never see it, and
+  /// a pending ask blocks asking again. The teacher's open request goes once
+  /// the lesson is over, as its dialog would otherwise sit over the end of the
+  /// lesson with no way to dismiss it but answering a student who has gone.
+  private func dropUnanswerableBoardDrawAsks() {
+    if ownBoardDrawRequestId != nil || boardDrawRequestState != .none {
+      logger.info("[ChatSession] dropping the draw ask questionId=\(self.questionId)")
+    }
+    ownBoardDrawRequestId = nil
+    boardDrawRequestState = .none
+    if isLeaving || hasHandledSessionEnd {
+      pendingBoardDrawRequestId = nil
+    }
+  }
+
   private func receiveBoardPermission(_ permission: BoardDrawPermission?) {
+    // The listeners stay up while the end is reported, and a reading landing
+    // then would raise an ask (or a decline) over the end of the lesson.
+    guard !isLeaving, !hasHandledSessionEnd else { return }
     let isFirstReading = !hasReadBoardPermission
     hasReadBoardPermission = true
     guard permission != boardPermission else { return }
@@ -3309,6 +3377,7 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
 
   func endLesson() async {
     isLeaving = true
+    dropUnanswerableBoardDrawAsks()
     markLeavingLesson()
     // Cleared — only if set — and waited for before the end is reported. The
     // end removes the question's live node, and a write under it landing
@@ -3416,6 +3485,8 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
       while !Task.isCancelled {
         guard let self else { return }
         self.receiveSelfConnection(self.service.isDatabaseConnected)
+        self.checkPeerSilence()
+        self.beatIfDue()
         try? await Task.sleep(nanoseconds: 1_000_000_000)
       }
     }
@@ -3434,6 +3505,7 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
     guard hasBeenOnline, selfLostSince == nil else { return }
     selfLostSince = Date()
     selfLossCount += 1
+    dropUnanswerableBoardDrawAsks()
     let loss = selfLossCount
     logger.info("[ChatSession] this side lost its connection questionId=\(self.questionId) role=\(self.role)")
     onSessionDetailsUpdated?()
@@ -3444,6 +3516,74 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
       guard let self, loss == self.selfLossCount, self.selfLostSince != nil else { return }
       await self.endAfterLosingConnection()
     }
+  }
+
+  /// Restamps this side's beat every `PeerPresenceTracker.beatSeconds`, so
+  /// the other side notices within seconds if this app goes quiet — killed, or
+  /// cut off in a way the server takes minutes to see.
+  ///
+  /// Only while online: a write queued offline would land at reconnect and
+  /// read as this side still there, even after it gave up (IT-36). One write
+  /// at a time, since one sent down a dead connection may never answer.
+  private func beatIfDue() {
+    guard isKeepingPresence, !isLeaving, !hasHandledSessionEnd,
+          !isBeatRefused, !isBeatInFlight,
+          selfLostSince == nil, service.isDatabaseConnected else { return }
+    let now = Date()
+    if let lastBeatSentAt, now.timeIntervalSince(lastBeatSentAt) < PeerPresenceTracker.beatSeconds {
+      return
+    }
+    lastBeatSentAt = now
+    isBeatInFlight = true
+    let side = roleKey(role)
+    Task { [weak self] in
+      guard let self else { return }
+      do {
+        try await self.service.beat(role: side)
+      } catch {
+        self.receiveBeatFailure(error)
+      }
+      self.isBeatInFlight = false
+    }
+  }
+
+  private func receiveBeatFailure(_ error: Error) {
+    let description = error.localizedDescription
+    if description.lowercased().contains("permission") {
+      // Expected as the lesson ends (the rules refuse a lesson the backend
+      // has removed), and against rules from before beats.
+      isBeatRefused = true
+      logger.info("[ChatSession] beat refused questionId=\(self.questionId): \(description)")
+      return
+    }
+    guard !hasLoggedBeatFailure else { return }
+    hasLoggedBeatFailure = true
+    logger.error("[ChatSession] beat failed questionId=\(self.questionId): \(description)")
+  }
+
+  /// Looks for the other side's beat going quiet. While this side could not
+  /// have heard it, it is counted as heard instead: offline itself; the lesson
+  /// still connecting, when the other side may be away in Settings; this app
+  /// just back from being suspended, before the beats it missed have arrived;
+  /// or, on Android, polls whose presence reading kept failing.
+  private func checkPeerSilence() {
+    guard !isLeaving, !hasHandledSessionEnd else { return }
+    var updated = peerPresence
+    let now = Date()
+    // The check runs every second; a longer gap means this app was not running.
+    let wasSuspended = lastSilenceCheckAt.map { now.timeIntervalSince($0) > 3 } ?? false
+    lastSilenceCheckAt = now
+#if os(Android)
+    let missedReadings = lastPresenceReadAt.map { now.timeIntervalSince($0) > 10 } ?? true
+#else
+    let missedReadings = false
+#endif
+    if !hasLessonStarted || isInSetup || selfLostSince != nil || wasSuspended || missedReadings {
+      updated.holdSilence(at: now)
+    } else {
+      updated.checkSilence(at: now)
+    }
+    applyPeerPresence(updated)
   }
 
   /// Whole seconds this side still has to reconnect, while its own connection
@@ -3467,6 +3607,7 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
     guard didObserveActiveSession || details != nil else { return }
     guard !hasHandledSessionEnd, !isLeaving else { return }
     hasHandledSessionEnd = true
+    dropUnanswerableBoardDrawAsks()
     logger.info("[ChatSession] this side stayed offline; ending the lesson questionId=\(self.questionId) role=\(self.role)")
     isKeepingPresence = false
     service.detachPresence()
@@ -3519,7 +3660,6 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
   /// gives it the grace period to come back.
   private func receivePeerPresence(_ sides: [String: LessonPresenceReading]) {
     guard !isLeaving, !hasHandledSessionEnd else { return }
-    let wasLost = peerPresence.lostSince != nil
     var reading = sides[peerRoleKey]
     // Away in Settings turning on a permission, which takes an iPhone app off
     // the network. Not a loss: the backend skips it too, and a side that never
@@ -3529,20 +3669,35 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
     }
     var updated = peerPresence
     updated.receive(reading, at: Date())
+    applyPeerPresence(updated)
+  }
+
+  /// Acts on what this side now makes of the other one, however it learned it:
+  /// a reading of its presence, or its beat going quiet. Leaving ends this
+  /// side's session at once; being cut off gives it the grace period, counted
+  /// from when it was cut off — for a quiet beat, already some seconds ago.
+  private func applyPeerPresence(_ updated: PeerPresenceTracker) {
+    let wasLost = peerPresence.lostSince != nil
     guard updated != peerPresence else { return }
     peerPresence = updated
 
+    if updated.hasLeft || updated.lostSince != nil {
+      dropUnanswerableBoardDrawAsks()
+    }
     if updated.hasLeft {
       logger.info("[ChatSession] the other side left questionId=\(self.questionId) role=\(self.role)")
       Task { await handleRemoteSessionEnded() }
-    } else if updated.lostSince != nil, !wasLost {
-      logger.info("[ChatSession] the other side lost its connection questionId=\(self.questionId) role=\(self.role)")
+    } else if let lostSince = updated.lostSince, !wasLost {
+      let how = updated.silentSince != nil ? "went quiet" : "lost its connection"
+      logger.info("[ChatSession] the other side \(how) questionId=\(self.questionId) role=\(self.role)")
       peerLossCount += 1
       let loss = peerLossCount
+      let wait = max(
+        0,
+        lostSince.addingTimeInterval(PeerPresenceTracker.graceSeconds + Self.peerLostEndMarginSeconds).timeIntervalSinceNow
+      )
       Task { [weak self] in
-        try? await Task.sleep(
-          nanoseconds: UInt64((PeerPresenceTracker.graceSeconds + Self.peerLostEndMarginSeconds) * 1_000_000_000)
-        )
+        try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
         guard let self, loss == self.peerLossCount, self.peerPresence.isGone(at: Date()) else { return }
         logger.info("[ChatSession] the other side did not come back; ending the lesson questionId=\(self.questionId) role=\(self.role)")
         await self.handleRemoteSessionEnded()
@@ -3609,6 +3764,7 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
     // the grace period can each report the same end.
     guard !hasHandledSessionEnd else { return }
     hasHandledSessionEnd = true
+    dropUnanswerableBoardDrawAsks()
     // Settled before anything is torn down: the screen reads it to tell the
     // other side leaving before the lesson started from an ordinary end.
     receiveQuestionEnded()
@@ -3726,7 +3882,8 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
       startedAt: updated.startedAt > 0 ? updated.startedAt : current.startedAt,
       teacherRatePerMinuteCents: updated.teacherRatePerMinuteCents > 0
         ? updated.teacherRatePerMinuteCents
-        : current.teacherRatePerMinuteCents
+        : current.teacherRatePerMinuteCents,
+      isDemo: updated.isDemo || current.isDemo
     )
   }
 
@@ -3752,7 +3909,8 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
       minutesDeadlineAt: current.minutesDeadlineAt,
       conversationType: current.conversationType,
       startedAt: current.startedAt,
-      teacherRatePerMinuteCents: current.teacherRatePerMinuteCents
+      teacherRatePerMinuteCents: current.teacherRatePerMinuteCents,
+      isDemo: current.isDemo
     )
     onSessionDetailsUpdated?()
   }
@@ -3807,7 +3965,8 @@ final class ChatSessionViewModel: ChatSessionViewModeling {
       minutesDeadlineAt: current.minutesDeadlineAt,
       conversationType: current.conversationType,
       startedAt: current.startedAt,
-      teacherRatePerMinuteCents: current.teacherRatePerMinuteCents
+      teacherRatePerMinuteCents: current.teacherRatePerMinuteCents,
+      isDemo: current.isDemo
     )
   }
 
@@ -4076,6 +4235,10 @@ private enum AndroidChatBridge {
   )!
   private static let markLeftLessonMethod = managerClass.getStaticMethodID(
     name: "markLeftLesson",
+    sig: "(Ljava/lang/String;Ljava/lang/String;)V"
+  )!
+  private static let beatLessonPresenceMethod = managerClass.getStaticMethodID(
+    name: "beatLessonPresence",
     sig: "(Ljava/lang/String;Ljava/lang/String;)V"
   )!
   private static let fetchLessonPresenceMethod = managerClass.getStaticMethodID(
@@ -4439,6 +4602,19 @@ private enum AndroidChatBridge {
     try jniContext {
       try managerClass.callStatic(
         method: markLeftLessonMethod,
+        options: [.kotlincompat],
+        args: [
+          questionId.toJavaParameter(options: [.kotlincompat]),
+          role.toJavaParameter(options: [.kotlincompat])
+        ]
+      )
+    }
+  }
+
+  static func beatLessonPresence(questionId: String, role: String) throws {
+    try jniContext {
+      try managerClass.callStatic(
+        method: beatLessonPresenceMethod,
         options: [.kotlincompat],
         args: [
           questionId.toJavaParameter(options: [.kotlincompat]),

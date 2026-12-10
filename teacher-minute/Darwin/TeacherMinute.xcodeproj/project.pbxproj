@@ -419,7 +419,7 @@
 			baseConfigurationReference = 496EB72F2A6AE4DE00C1253B /* TeacherMinute.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIconStudent;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = 5WRH6356JL;
 				ENABLE_PREVIEWS = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Instant Teacher";
@@ -433,7 +433,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
-				MARKETING_VERSION = 1.0.16;
+				MARKETING_VERSION = 1.0.17;
 				PRODUCT_BUNDLE_IDENTIFIER = com.yaronj.student;
 				PRODUCT_NAME = InstantTeacher;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -452,7 +452,7 @@
 			baseConfigurationReference = 496EB72F2A6AE4DE00C1253B /* TeacherMinute.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIconStudent;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = 5WRH6356JL;
 				ENABLE_PREVIEWS = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Instant Teacher";
@@ -466,7 +466,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
-				MARKETING_VERSION = 1.0.16;
+				MARKETING_VERSION = 1.0.17;
 				PRODUCT_BUNDLE_IDENTIFIER = com.yaronj.student;
 				PRODUCT_NAME = InstantTeacher;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -479,39 +479,6 @@
 				TIM_GOOGLE_URL_SCHEME_Staging = "com.googleusercontent.apps.315853704604-qau34dvugdgnubbfqph3e8tn8pspqq4g";
 			};
 			name = Release;
-		};
-		A0DC99BA39C60E0A5010EAF9 /* Staging */ = {
-			isa = XCBuildConfiguration;
-			baseConfigurationReference = 496EB72F2A6AE4DE00C1253B /* TeacherMinute.xcconfig */;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIconStudent;
-				CURRENT_PROJECT_VERSION = 3;
-				DEVELOPMENT_TEAM = 5WRH6356JL;
-				ENABLE_PREVIEWS = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "Instant Teacher";
-				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
-				INFOPLIST_KEY_NSCameraUsageDescription = "Instant Teacher uses the camera for live video tutoring and for photos of your questions.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Instant Teacher uses the microphone for live voice tutoring sessions.";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Instant Teacher may save images you create or receive during lessons to your photo library.";
-				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Instant Teacher lets you choose photos for your profile and your lesson questions.";
-				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
-				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
-				MARKETING_VERSION = 1.0.16;
-				PRODUCT_BUNDLE_IDENTIFIER = com.yaronj.student;
-				PRODUCT_NAME = InstantTeacher;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SUPPORTS_MACCATALYST = NO;
-				TARGETED_DEVICE_FAMILY = 1;
-				TIM_ANDROID_FLAVOR = Student;
-				TIM_APP_ROLE = student;
-				TIM_APP_URL_SCHEME = teacherminute;
-				TIM_GOOGLE_URL_SCHEME_Prod = "com.googleusercontent.apps.922632930084-783f3pcf4e6r9d0entjoveo3g2muejt3";
-				TIM_GOOGLE_URL_SCHEME_Staging = "com.googleusercontent.apps.315853704604-qau34dvugdgnubbfqph3e8tn8pspqq4g";
-			};
-			name = Staging;
 		};
 		49F90C4B2A52156300F06D93 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -550,25 +517,6 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 			};
 			name = Release;
-		};
-		AC01CD5277FFE1168CBB4FC0 /* Staging */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ALWAYS_SEARCH_USER_PATHS = NO;
-				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
-				COPY_PHASE_STRIP = NO;
-				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				ENABLE_NS_ASSERTIONS = NO;
-				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = NO;
-				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MTL_ENABLE_DEBUG_INFO = NO;
-				MTL_FAST_MATH = YES;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "STAGING $(inherited)";
-				SWIFT_COMPILATION_MODE = wholemodule;
-				SWIFT_EMIT_LOC_STRINGS = YES;
-			};
-			name = Staging;
 		};
 		4AC8853A302E11E2001E0831 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -755,11 +703,11 @@
 			};
 			name = Staging;
 		};
-		5E11521E2E1926E3067FF865 /* Debug */ = {
+		53180E2AC3BFD5445C625E8E /* Staging */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 496EB72F2A6AE4DE00C1253B /* TeacherMinute.xcconfig */;
 			buildSettings = {
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = 5WRH6356JL;
 				ENABLE_PREVIEWS = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Pro Teacher";
@@ -773,7 +721,37 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
-				MARKETING_VERSION = 1.0.16;
+				MARKETING_VERSION = 1.0.17;
+				PRODUCT_BUNDLE_IDENTIFIER = com.yaronj.tim;
+				PRODUCT_NAME = ProTeacher;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TIM_ANDROID_FLAVOR = Teacher;
+				TIM_APP_ROLE = teacher;
+				TIM_APP_URL_SCHEME = proteacher;
+				TIM_GOOGLE_URL_SCHEME_Prod = "com.googleusercontent.apps.922632930084-1ulavn8uovc3uu1f10pn91sjlq7vm16m";
+				TIM_GOOGLE_URL_SCHEME_Staging = "com.googleusercontent.apps.315853704604-uib3es0pigh731i3hnn519bgiqp99qa1";
+			};
+			name = Staging;
+		};
+		5E11521E2E1926E3067FF865 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 496EB72F2A6AE4DE00C1253B /* TeacherMinute.xcconfig */;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 2;
+				DEVELOPMENT_TEAM = 5WRH6356JL;
+				ENABLE_PREVIEWS = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Pro Teacher";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Pro Teacher uses the camera for live video tutoring and identity verification selfies.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Pro Teacher uses the microphone for live voice tutoring sessions.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Pro Teacher may save images you create or receive during lessons to your photo library.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Pro Teacher lets you choose photos for your profile and your teacher verification documents.";
+				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
+				MARKETING_VERSION = 1.0.17;
 				PRODUCT_BUNDLE_IDENTIFIER = com.yaronj.tim;
 				PRODUCT_NAME = ProTeacher;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -789,7 +767,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 496EB72F2A6AE4DE00C1253B /* TeacherMinute.xcconfig */;
 			buildSettings = {
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = 5WRH6356JL;
 				ENABLE_PREVIEWS = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Pro Teacher";
@@ -803,7 +781,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
-				MARKETING_VERSION = 1.0.16;
+				MARKETING_VERSION = 1.0.17;
 				PRODUCT_BUNDLE_IDENTIFIER = com.yaronj.tim;
 				PRODUCT_NAME = ProTeacher;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -815,33 +793,55 @@
 			};
 			name = Release;
 		};
-		53180E2AC3BFD5445C625E8E /* Staging */ = {
+		A0DC99BA39C60E0A5010EAF9 /* Staging */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 496EB72F2A6AE4DE00C1253B /* TeacherMinute.xcconfig */;
 			buildSettings = {
-				CURRENT_PROJECT_VERSION = 3;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIconStudent;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = 5WRH6356JL;
 				ENABLE_PREVIEWS = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "Pro Teacher";
+				INFOPLIST_KEY_CFBundleDisplayName = "Instant Teacher";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
-				INFOPLIST_KEY_NSCameraUsageDescription = "Pro Teacher uses the camera for live video tutoring and identity verification selfies.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Pro Teacher uses the microphone for live voice tutoring sessions.";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Pro Teacher may save images you create or receive during lessons to your photo library.";
-				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Pro Teacher lets you choose photos for your profile and your teacher verification documents.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Instant Teacher uses the camera for live video tutoring and for photos of your questions.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Instant Teacher uses the microphone for live voice tutoring sessions.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Instant Teacher may save images you create or receive during lessons to your photo library.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Instant Teacher lets you choose photos for your profile and your lesson questions.";
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
-				MARKETING_VERSION = 1.0.16;
-				PRODUCT_BUNDLE_IDENTIFIER = com.yaronj.tim;
-				PRODUCT_NAME = ProTeacher;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TIM_ANDROID_FLAVOR = Teacher;
-				TIM_APP_ROLE = teacher;
-				TIM_APP_URL_SCHEME = proteacher;
-				TIM_GOOGLE_URL_SCHEME_Prod = "com.googleusercontent.apps.922632930084-1ulavn8uovc3uu1f10pn91sjlq7vm16m";
-				TIM_GOOGLE_URL_SCHEME_Staging = "com.googleusercontent.apps.315853704604-uib3es0pigh731i3hnn519bgiqp99qa1";
+				MARKETING_VERSION = 1.0.17;
+				PRODUCT_BUNDLE_IDENTIFIER = com.yaronj.student;
+				PRODUCT_NAME = InstantTeacher;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+				TIM_ANDROID_FLAVOR = Student;
+				TIM_APP_ROLE = student;
+				TIM_APP_URL_SCHEME = teacherminute;
+				TIM_GOOGLE_URL_SCHEME_Prod = "com.googleusercontent.apps.922632930084-783f3pcf4e6r9d0entjoveo3g2muejt3";
+				TIM_GOOGLE_URL_SCHEME_Staging = "com.googleusercontent.apps.315853704604-qau34dvugdgnubbfqph3e8tn8pspqq4g";
+			};
+			name = Staging;
+		};
+		AC01CD5277FFE1168CBB4FC0 /* Staging */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "STAGING $(inherited)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_EMIT_LOC_STRINGS = YES;
 			};
 			name = Staging;
 		};

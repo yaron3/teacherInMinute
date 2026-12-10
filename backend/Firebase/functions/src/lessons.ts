@@ -19,6 +19,7 @@ import {
   PurchaseDoc,
 } from "./types";
 import { calculateBilling, billingStartMillis, teacherEarningsFor } from "./billing";
+import { DEMO_STUDENT_UID } from "./demoIds";
 import { backfillPendingQuestionsForTeacher } from "./dispatch";
 import { stampAuthoritativeRating } from "./presence";
 import { releaseTeacherBusy } from "./busy";
@@ -271,6 +272,8 @@ async function resolveQuestionContext(questionId: string): Promise<{
   /** The first side to leave or be cut off, if either has: the lesson ended
    *  then, however much later it is being settled. */
   departure: LessonDeparture | undefined;
+  /** A practice run with the simulated student, which pays the teacher nothing. */
+  simulated: boolean;
 }> {
   const questionRef = db.ref(`questions/${questionId}`);
   const questionSnap = await questionRef.once("value");
@@ -343,6 +346,9 @@ async function resolveQuestionContext(questionId: string): Promise<{
       toMillis(rtdbQuestion.minutesDeadlineAt)
     ),
     departure: firstDeparture(presenceSnap.val()),
+    // Firestore only: either app can write to the live node. The student is
+    // checked too, since a student creates their own question document.
+    simulated: fsQuestion.isDemo === true && fsQuestion.studentUid === DEMO_STUDENT_UID,
   };
 }
 
@@ -394,6 +400,7 @@ async function migrateQuestionToFirestore(
     heldSeconds: bankedHeldSeconds,
     minutesDeadlineMs,
     departure,
+    simulated,
   } = context;
   // Whoever went first ended the lesson, whichever call is settling it: the
   // other app reacts to them going within moments, and can get here first.
@@ -451,7 +458,7 @@ async function migrateQuestionToFirestore(
       ? stampedTeacherRate
       : await resolveTeacherRatePerMinute(teacherData, currencyCode);
 
-  const teacherEarnings = teacherEarningsFor(roundedMinutes, teacherRatePerMinute);
+  const teacherEarnings = simulated ? 0 : teacherEarningsFor(roundedMinutes, teacherRatePerMinute);
   // The live copy keeps its times as milliseconds; Firestore keeps them as
   // Timestamps, which "since" queries depend on (see ./questionTimes).
   const migratedQuestion = withQuestionTimestamps(sanitizeForFirestore(rtdbQuestion) as Record<string, unknown>);
